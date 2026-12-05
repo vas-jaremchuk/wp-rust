@@ -34,7 +34,10 @@ grep -q "\"$LOGIN\"" .archon/sdlc/policy/maintainers.json || {
 gh auth status 2>&1 | grep -q workflow || echo "Note: run 'gh auth refresh -s workflow' if pushes touching .github fail."
 
 step "Pi provider and Grok login"
-archon provider add pi 2>&1 | tail -1 || true   # no-op when Pi is already added
+if [ -z "${SKIP_PROVIDER_ADD:-}" ]; then
+  # May ask questions: keep it interactive. Fails harmlessly when Pi is already added.
+  archon provider add pi || echo "(provider add returned non-zero; fine if Pi is already added)"
+fi
 AUTH="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/auth.json"
 if ! grep -q '"xai"' "$AUTH" 2>/dev/null; then
   echo "No xAI login in $AUTH."
@@ -73,7 +76,13 @@ step "Binding files -> $OUT"
 if [ -d "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
   echo "Already written (use --force by hand to regenerate)."
 else
-  archon pack bindings sdlc --repo "$REPO" --only "$BINDINGS" --out "$OUT"
+  # Older Archon needs --host and --run-as explicitly. Override with ARCHON_HOST / ARCHON_RUN_AS.
+  HOST_ID="${ARCHON_HOST:-${ARCHON_TRIGGER_HOST:-$(hostname -s)}}"
+  RUN_AS="${ARCHON_RUN_AS:-$(archon trigger whoami 2>/dev/null | sed -n 's/.*"runAsUserId": *"\([^"]*\)".*/\1/p')}"
+  [ -n "$RUN_AS" ] || { echo "Could not read 'archon trigger whoami'; set ARCHON_RUN_AS and re-run." >&2; exit 1; }
+  echo "host=$HOST_ID run-as=$RUN_AS"
+  archon pack bindings sdlc --repo "$REPO" --host "$HOST_ID" --run-as "$RUN_AS" \
+    --cwd "$PWD" --only "$BINDINGS" --out "$OUT"
 fi
 
 cat <<EOF
