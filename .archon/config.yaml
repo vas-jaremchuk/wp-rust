@@ -1,0 +1,23 @@
+# Archon project config for wp-rust (docs/archon-factory.md).
+# Every agent runs on Pi with the xAI login from `pi /login` (Grok subscription, no API key).
+# If the model is missing from Pi's catalog: `pi update --models`.
+assistant: pi
+
+assistants:
+  pi:
+    model: xai/grok-4.7
+
+tiers:
+  small: { provider: pi, model: xai/grok-4.7, effort: low }
+  medium: { provider: pi, model: xai/grok-4.7, effort: high }
+  large: { provider: pi, model: xai/grok-4.7, effort: high }
+
+worktree:
+  baseBranch: main
+  # Fetch crates once per worktree so agent steps do not stall on the network.
+  postCreate:
+    - cargo fetch --locked
+  postCreateTimeout: 600000
+
+docs:
+  path: docs

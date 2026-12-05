@@ -1,0 +1,7 @@
+settings:
+  # Merge gate trusts green GitHub checks (the `ci` job) at the pull request head.
+  ci: forge
+  build_lane: auto
+  merge_lane: auto
+  # A person approves changes to the factory, CI, toolchain and golden fixtures.
+  protected_paths: ".archon/**,.github/**,rust-toolchain.toml,fixtures/**"
