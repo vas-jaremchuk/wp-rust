@@ -9,8 +9,9 @@ assistants:
     model: google/gemini-flash-latest
 
 tiers:
-  small: { provider: pi, model: google/gemini-flash-latest, effort: low }
-  medium: { provider: pi, model: google/gemini-flash-latest, effort: high }
+  # Separate models per tier: each has its own free-tier per-minute quota.
+  small: { provider: pi, model: google/gemini-3.5-flash-lite, effort: low }
+  medium: { provider: pi, model: google/gemini-3.5-flash, effort: high }
   large: { provider: pi, model: google/gemini-flash-latest, effort: high }
 
 worktree:
