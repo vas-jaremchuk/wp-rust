@@ -45,3 +45,5 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-06, issue 6.** Term `search` is one `LIKE` on `name` and `slug`, after PHP `trim`. `sanitize_text_field` is not applied, so tags and percent-encoded bytes in the search string are not stripped. The fixture does not search terms. Confirm that can wait.
 
 - **2026-12-06, issue 6.** The `slug` filter runs an ASCII `sanitize_title`: lowercase, spaces and dots become dashes, other characters drop. `remove_accents` is not applied, so a non-ASCII slug is not folded to ASCII. The fixture slugs are ASCII. Confirm accents can wait.
+
+- **2026-12-06, issue 7.** `get_page_uri` walks `get_post_ancestors`, which does not filter by post type, so a page whose parent is a post includes that post's slug. Page permalinks load `post_type = page` only. The fixture parents are pages. Confirm whether ancestors of another type should be loaded.

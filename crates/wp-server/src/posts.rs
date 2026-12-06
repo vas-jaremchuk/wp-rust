@@ -1,4 +1,6 @@
-//! `GET /wp/v2/posts` and `GET /wp/v2/posts/{id}`.
+//! `GET /wp/v2/posts` and `GET /wp/v2/pages`, including the item routes.
+//!
+//! Pages use this module's collection and item handlers. They are not a copy.
 
 use crate::AppState;
 use crate::auth::{authenticate, database_error};
@@ -9,14 +11,17 @@ use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use wp_core::content::{render_content, render_excerpt};
 use wp_core::php::{PhpValue, maybe_unserialize};
 use wp_core::post::{
-    PostPassword, PostTerm, can_create_posts, can_delete_post, can_edit_post, can_read_post,
-    content_hidden, mysql_to_rfc3339, post_class_list, post_permalink, sticky_ids,
+    PostKind, PostPassword, PostTerm, can_create, can_delete, can_edit, can_read, content_hidden,
+    front_page_permalink, mysql_to_rfc3339, page_permalink, post_class_list, post_permalink,
+    sticky_ids,
 };
-use wp_db::{PostListQuery, PostMeta, PostOrder, PostRow, PostTerms, RevisionInfo, TermRecord};
+use wp_db::{
+    PostListQuery, PostMeta, PostOrder, PostParents, PostRow, PostTerms, RevisionInfo, TermRecord,
+};
 
 const EMBED_FIELDS: &[&str] = &[
     "date",
@@ -33,10 +38,29 @@ const EMBED_FIELDS: &[&str] = &[
 
 pub async fn list_posts(State(state): State<AppState>, request: Request) -> Response {
     let query = request.uri().query().unwrap_or("");
-    collection(&state, query, request.headers()).await
+    collection(&state, query, request.headers(), PostKind::Post).await
+}
+
+pub async fn list_pages(State(state): State<AppState>, request: Request) -> Response {
+    let query = request.uri().query().unwrap_or("");
+    collection(&state, query, request.headers(), PostKind::Page).await
 }
 
 pub async fn get_post(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    // Query and headers are copied out before the await. `&Request` is not
+    // `Send` (`Body` is not `Sync`), so an async helper cannot borrow it.
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return fail(&state.site.home, no_route(), None);
+    }
+    let query = request.uri().query().unwrap_or("");
+    item(&state, &id, query, request.headers(), PostKind::Post).await
+}
+
+pub async fn get_page(
     State(state): State<AppState>,
     Path(id): Path<String>,
     request: Request,
@@ -45,7 +69,7 @@ pub async fn get_post(
         return fail(&state.site.home, no_route(), None);
     }
     let query = request.uri().query().unwrap_or("");
-    item(&state, &id, query, request.headers()).await
+    item(&state, &id, query, request.headers(), PostKind::Page).await
 }
 
 /// `?rest_route=/wp/v2/posts` on `/` and `/index.php`.
@@ -72,11 +96,11 @@ async fn dispatch(state: &AppState, path: &str, query: &str, headers: &HeaderMap
     if let Some(response) = crate::terms::try_dispatch(state, path, query, headers).await {
         return response;
     }
-    let Some(rest) = path.strip_prefix("/wp/v2/posts") else {
+    let Some((kind, rest)) = post_route(path) else {
         return fail(&state.site.home, no_route(), None);
     };
     if rest.is_empty() {
-        return collection(state, query, headers).await;
+        return collection(state, query, headers, kind).await;
     }
     let Some(id) = rest.strip_prefix('/') else {
         return fail(&state.site.home, no_route(), None);
@@ -84,25 +108,49 @@ async fn dispatch(state: &AppState, path: &str, query: &str, headers: &HeaderMap
     if id.is_empty() || id.contains('/') || !id.bytes().all(|byte| byte.is_ascii_digit()) {
         return fail(&state.site.home, no_route(), None);
     }
-    item(state, id, query, headers).await
+    item(state, id, query, headers, kind).await
 }
 
-async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Response {
+fn post_route(path: &str) -> Option<(PostKind, &str)> {
+    if let Some(rest) = path.strip_prefix("/wp/v2/posts") {
+        Some((PostKind::Post, rest))
+    } else {
+        path.strip_prefix("/wp/v2/pages")
+            .map(|rest| (PostKind::Page, rest))
+    }
+}
+
+async fn collection(
+    state: &AppState,
+    query: &str,
+    headers: &HeaderMap,
+    kind: PostKind,
+) -> Response {
     let home = state.site.home.clone();
     let principal = match principal(state, headers).await {
         Ok(principal) => principal,
         Err(err) => return fail(&home, err, None),
     };
-    let parsed = match query::parse_collection(
-        query,
-        &principal.caps,
-        principal.logged_in(),
-        state.site.utc_offset_seconds(),
-    ) {
+    let parsed = match if kind == PostKind::Post {
+        query::parse_collection(
+            query,
+            &principal.caps,
+            principal.logged_in(),
+            state.site.utc_offset_seconds(),
+        )
+    } else {
+        query::parse_collection_for(
+            query,
+            &principal.caps,
+            principal.logged_in(),
+            state.site.utc_offset_seconds(),
+            kind,
+        )
+    } {
         Ok(parsed) => parsed,
-        Err(err) => return fail(&home, err, Some(collection_allow(&principal))),
+        Err(err) => return fail(&home, err, Some(collection_allow(kind, &principal))),
     };
-    if parsed.context == Context::Edit && !can_create_posts(&principal.caps) {
+    if parsed.context == Context::Edit && !can_create(kind, &principal.caps) {
         return fail(&home, forbidden_context(true, principal.logged_in()), None);
     }
     if parsed.orderby == PostOrder::Relevance && parsed.search.is_empty() {
@@ -113,7 +161,7 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
                 "You need to define a search term to order by relevance.",
                 StatusCode::BAD_REQUEST,
             ),
-            Some(collection_allow(&principal)),
+            Some(collection_allow(kind, &principal)),
         );
     }
     if parsed.orderby == PostOrder::Include && parsed.include.is_empty() {
@@ -124,25 +172,29 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
                 "You need to define an include parameter to order by include.",
                 StatusCode::BAD_REQUEST,
             ),
-            Some(collection_allow(&principal)),
+            Some(collection_allow(kind, &principal)),
         );
     }
     let Some(db) = &state.db else {
         return fail(
             &home,
             database_unavailable(),
-            Some(collection_allow(&principal)),
+            Some(collection_allow(kind, &principal)),
         );
     };
-    let sticky = match db.option("sticky_posts").await {
-        Ok(value) => sticky_ids(value.as_deref()),
-        Err(err) => {
-            return fail(
-                &home,
-                database_error(err),
-                Some(collection_allow(&principal)),
-            );
+    let sticky = if kind.supports_sticky() {
+        match db.option("sticky_posts").await {
+            Ok(value) => sticky_ids(value.as_deref()),
+            Err(err) => {
+                return fail(
+                    &home,
+                    database_error(err),
+                    Some(collection_allow(kind, &principal)),
+                );
+            }
         }
+    } else {
+        Vec::new()
     };
     let structure = match db.option("permalink_structure").await {
         Ok(value) => value.unwrap_or_default(),
@@ -150,33 +202,61 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
             return fail(
                 &home,
                 database_error(err),
-                Some(collection_allow(&principal)),
+                Some(collection_allow(kind, &principal)),
             );
         }
     };
-    let list_query = list_query(&parsed, &sticky, principal.logged_in());
+    let front = match load_front_page(db, kind).await {
+        Ok(front) => front,
+        Err(err) => {
+            return fail(
+                &home,
+                database_error(err),
+                Some(collection_allow(kind, &principal)),
+            );
+        }
+    };
+    let list_query = list_query(&parsed, &sticky, principal.logged_in(), kind);
     let listed = match db.list_posts(&list_query).await {
         Ok(listed) => listed,
         Err(err) => {
             return fail(
                 &home,
                 database_error(err),
-                Some(collection_allow(&principal)),
+                Some(collection_allow(kind, &principal)),
             );
         }
     };
     let max_pages = total_pages(listed.total, parsed.per_page);
     if parsed.page > max_pages && listed.total > 0 {
-        return fail(&home, invalid_page(), Some(collection_allow(&principal)));
+        return fail(
+            &home,
+            invalid_page(),
+            Some(collection_allow(kind, &principal)),
+        );
     }
     let ids: Vec<i64> = listed.posts.iter().map(|post| post.id).collect();
-    let terms = match db.terms_for_posts(&ids).await {
-        Ok(terms) => terms,
+    let terms = if kind.supports_taxonomies() {
+        match db.terms_for_posts(&ids).await {
+            Ok(terms) => terms,
+            Err(err) => {
+                return fail(
+                    &home,
+                    database_error(err),
+                    Some(collection_allow(kind, &principal)),
+                );
+            }
+        }
+    } else {
+        BTreeMap::new()
+    };
+    let parents = match load_parents(db, kind).await {
+        Ok(parents) => parents,
         Err(err) => {
             return fail(
                 &home,
                 database_error(err),
-                Some(collection_allow(&principal)),
+                Some(collection_allow(kind, &principal)),
             );
         }
     };
@@ -186,7 +266,7 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
             return fail(
                 &home,
                 database_error(err),
-                Some(collection_allow(&principal)),
+                Some(collection_allow(kind, &principal)),
             );
         }
     };
@@ -196,7 +276,7 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
             return fail(
                 &home,
                 database_error(err),
-                Some(collection_allow(&principal)),
+                Some(collection_allow(kind, &principal)),
             );
         }
     };
@@ -209,6 +289,10 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
         password: parsed.password.as_deref(),
         fields: parsed.fields.as_deref(),
         sticky: &sticky,
+        kind,
+        parents: &parents,
+        show_on_front: &front.show_on_front,
+        page_on_front: front.page_on_front,
     };
     let posts: Vec<Value> = listed
         .posts
@@ -217,9 +301,21 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
             // `edit` context keeps posts the user can update. Other contexts
             // keep posts they can read (`check_read_permission`).
             if parsed.context == Context::Edit {
-                can_edit_post(principal.id, &principal.caps, post.author, &post.status)
+                can_edit(
+                    kind,
+                    principal.id,
+                    &principal.caps,
+                    post.author,
+                    &post.status,
+                )
             } else {
-                can_read_post(principal.id, &principal.caps, post.author, &post.status)
+                can_read(
+                    kind,
+                    principal.id,
+                    &principal.caps,
+                    post.author,
+                    &post.status,
+                )
             }
         })
         .map(|post| {
@@ -236,17 +332,29 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
         ("X-WP-Total", listed.total.to_string()),
         ("X-WP-TotalPages", max_pages.to_string()),
     ];
-    let link = collection_link(&home, &parsed.pairs, parsed.page, max_pages);
+    let link = collection_link(
+        &home,
+        kind.rest_base(),
+        &parsed.pairs,
+        parsed.page,
+        max_pages,
+    );
     extra.push(("Link", link));
     respond(
         StatusCode::OK,
         Value::Array(posts),
-        Some(collection_allow(&principal)),
+        Some(collection_allow(kind, &principal)),
         &extra,
     )
 }
 
-async fn item(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> Response {
+async fn item(
+    state: &AppState,
+    id: &str,
+    query: &str,
+    headers: &HeaderMap,
+    kind: PostKind,
+) -> Response {
     let home = state.site.home.clone();
     let parsed = match query::parse_item(query) {
         Ok(parsed) => parsed,
@@ -269,15 +377,27 @@ async fn item(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> R
         Ok(post) => post,
         Err(err) => return fail(&home, database_error(err), None),
     };
-    let Some(post) = post.filter(|post| post.post_type == "post") else {
+    let Some(post) = post.filter(|post| post.post_type == kind.name()) else {
         return fail(&home, invalid_id(), None);
     };
     if parsed.context == Context::Edit
-        && !can_edit_post(principal.id, &principal.caps, post.author, &post.status)
+        && !can_edit(
+            kind,
+            principal.id,
+            &principal.caps,
+            post.author,
+            &post.status,
+        )
     {
         return fail(&home, forbidden_context(false, principal.logged_in()), None);
     }
-    if !can_read_post(principal.id, &principal.caps, post.author, &post.status) {
+    if !can_read(
+        kind,
+        principal.id,
+        &principal.caps,
+        post.author,
+        &post.status,
+    ) {
         return fail(
             &home,
             RestError::new(
@@ -306,9 +426,13 @@ async fn item(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> R
             None,
         );
     }
-    let terms = match db.terms_for_posts(&[post.id]).await {
-        Ok(terms) => terms,
-        Err(err) => return fail(&home, database_error(err), None),
+    let terms = if kind.supports_taxonomies() {
+        match db.terms_for_posts(&[post.id]).await {
+            Ok(terms) => terms,
+            Err(err) => return fail(&home, database_error(err), None),
+        }
+    } else {
+        BTreeMap::new()
     };
     let meta = match db.meta_for_posts(&[post.id]).await {
         Ok(meta) => meta,
@@ -318,15 +442,27 @@ async fn item(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> R
         Ok(revisions) => revisions,
         Err(err) => return fail(&home, database_error(err), None),
     };
-    let sticky = match db.option("sticky_posts").await {
-        Ok(value) => sticky_ids(value.as_deref()),
-        Err(err) => return fail(&home, database_error(err), None),
+    let sticky = if kind.supports_sticky() {
+        match db.option("sticky_posts").await {
+            Ok(value) => sticky_ids(value.as_deref()),
+            Err(err) => return fail(&home, database_error(err), None),
+        }
+    } else {
+        Vec::new()
     };
     let structure = match db.option("permalink_structure").await {
         Ok(value) => value.unwrap_or_default(),
         Err(err) => return fail(&home, database_error(err), None),
     };
-    let allow = item_methods(principal.id, &principal.caps, &post);
+    let front = match load_front_page(db, kind).await {
+        Ok(front) => front,
+        Err(err) => return fail(&home, database_error(err), None),
+    };
+    let parents = match load_parents(db, kind).await {
+        Ok(parents) => parents,
+        Err(err) => return fail(&home, database_error(err), None),
+    };
+    let allow = item_methods(kind, principal.id, &principal.caps, &post);
     let view = View {
         home: &home,
         structure: &structure,
@@ -336,6 +472,10 @@ async fn item(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> R
         password: parsed.password.as_deref(),
         fields: parsed.fields.as_deref(),
         sticky: &sticky,
+        kind,
+        parents: &parents,
+        show_on_front: &front.show_on_front,
+        page_on_front: front.page_on_front,
     };
     let body = document(
         &post,
@@ -344,14 +484,7 @@ async fn item(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> R
         revisions.get(&post.id).copied(),
         &view,
     );
-    let link = post_permalink(
-        &home,
-        &structure,
-        post.id,
-        &post.status,
-        &post.slug,
-        &post.date,
-    );
+    let link = permalink(&view, &post);
     respond(
         StatusCode::OK,
         body,
@@ -376,7 +509,97 @@ pub(crate) async fn principal(
     authenticate(db, headers).await
 }
 
-fn list_query(parsed: &CollectionQuery, sticky: &[i64], logged_in: bool) -> PostListQuery {
+struct FrontPage {
+    show_on_front: String,
+    page_on_front: i64,
+}
+
+/// `show_on_front` and `page_on_front`. Posts are not hierarchical, so they
+/// skip the options.
+async fn load_front_page(db: &wp_db::Db, kind: PostKind) -> Result<FrontPage, wp_db::Error> {
+    if !kind.hierarchical() {
+        return Ok(FrontPage {
+            show_on_front: String::new(),
+            page_on_front: 0,
+        });
+    }
+    let show_on_front = db.option("show_on_front").await?.unwrap_or_default();
+    let page_on_front = db
+        .option("page_on_front")
+        .await?
+        .unwrap_or_default()
+        .trim()
+        .parse()
+        .unwrap_or(0);
+    Ok(FrontPage {
+        show_on_front,
+        page_on_front,
+    })
+}
+
+async fn load_parents(db: &wp_db::Db, kind: PostKind) -> Result<PostParents, wp_db::Error> {
+    if kind.hierarchical() {
+        db.post_parents(kind.name()).await
+    } else {
+        Ok(BTreeMap::new())
+    }
+}
+
+/// Root-first ancestor slugs. A parent equal to the page itself, or a cycle, stops.
+fn ancestor_slugs(parents: &PostParents, post_id: i64, mut parent: i64) -> Vec<String> {
+    if parent <= 0 || parent == post_id {
+        return Vec::new();
+    }
+    let mut chain = Vec::new();
+    let mut seen = BTreeSet::from([post_id]);
+    while parent > 0 && seen.insert(parent) {
+        let Some((next, slug)) = parents.get(&parent) else {
+            break;
+        };
+        if !slug.is_empty() {
+            chain.push(slug.clone());
+        }
+        parent = *next;
+    }
+    chain.reverse();
+    chain
+}
+
+fn permalink(view: &View<'_>, post: &PostRow) -> String {
+    if view.kind.hierarchical() {
+        if let Some(link) =
+            front_page_permalink(view.home, view.show_on_front, view.page_on_front, post.id)
+        {
+            return link;
+        }
+        let ancestors = ancestor_slugs(view.parents, post.id, post.parent);
+        let refs: Vec<&str> = ancestors.iter().map(String::as_str).collect();
+        page_permalink(
+            view.home,
+            view.structure,
+            post.id,
+            &post.status,
+            &post.slug,
+            &refs,
+        )
+    } else {
+        post_permalink(
+            view.home,
+            view.structure,
+            post.id,
+            &post.status,
+            &post.slug,
+            &post.date,
+        )
+    }
+}
+
+fn list_query(
+    parsed: &CollectionQuery,
+    sticky: &[i64],
+    logged_in: bool,
+    kind: PostKind,
+) -> PostListQuery {
     let mut include = if parsed.include.is_empty() {
         None
     } else {
@@ -402,6 +625,7 @@ fn list_query(parsed: &CollectionQuery, sticky: &[i64], logged_in: bool) -> Post
             .saturating_mul(parsed.per_page),
     };
     PostListQuery {
+        post_type: kind.name().to_string(),
         statuses: parsed.statuses.clone(),
         any_status: parsed.any_status,
         // Anonymous search omits password-protected rows (`WP_Query::parse_search`).
@@ -413,6 +637,21 @@ fn list_query(parsed: &CollectionQuery, sticky: &[i64], logged_in: bool) -> Post
         authors: parsed.authors.clone(),
         categories: parsed.categories.clone(),
         tags: parsed.tags.clone(),
+        // `WP_Query` runs `absint` on `post_parent__in`, `post_parent__not_in`,
+        // and `menu_order`. `menu_order=0` still filters (`'' !== 0`).
+        parents: parsed
+            .parents
+            .iter()
+            .copied()
+            .map(i64::saturating_abs)
+            .collect(),
+        parent_exclude: parsed
+            .parent_exclude
+            .iter()
+            .copied()
+            .map(i64::saturating_abs)
+            .collect(),
+        menu_order: parsed.menu_order.map(i64::saturating_abs),
         before: parsed.before.clone(),
         after: parsed.after.clone(),
         order_desc: parsed.order_desc,
@@ -431,6 +670,10 @@ struct View<'a> {
     password: Option<&'a str>,
     fields: Option<&'a [String]>,
     sticky: &'a [i64],
+    kind: PostKind,
+    parents: &'a PostParents,
+    show_on_front: &'a str,
+    page_on_front: i64,
 }
 
 fn document(
@@ -446,7 +689,13 @@ fn document(
     let meta = meta.unwrap_or(&empty_meta);
     let format = format_slug(terms.format.as_deref());
     let edit_bypass = view.context == Context::Edit
-        && can_edit_post(view.user_id, view.caps, post.author, &post.status);
+        && can_edit(
+            view.kind,
+            view.user_id,
+            view.caps,
+            post.author,
+            &post.status,
+        );
     let hidden = content_hidden(&post.password, view.password, edit_bypass);
     let protected = !post.password.is_empty();
     let password = if !protected {
@@ -460,22 +709,17 @@ fn document(
     let tags = core_terms(&terms.tags);
     let class_list = post_class_list(
         post.id,
+        view.kind.name(),
         &post.status,
         &format,
+        view.kind.supports_formats(),
         password,
         meta.thumbnail_id > 0,
         &categories,
         &tags,
     );
-    let link = post_permalink(
-        view.home,
-        view.structure,
-        post.id,
-        &post.status,
-        &post.slug,
-        &post.date,
-    );
-    let allow = item_methods(view.user_id, view.caps, post);
+    let link = permalink(view, post);
+    let allow = item_methods(view.kind, view.user_id, view.caps, post);
     let mut body = json!({
         "id": post.id,
         "date": date_value(&post.date),
@@ -485,7 +729,7 @@ fn document(
         "modified_gmt": date_value(&post.modified_gmt),
         "slug": post.slug,
         "status": post.status,
-        "type": "post",
+        "type": view.kind.name(),
         "link": link,
         "title": { "rendered": post.title },
         "content": {
@@ -500,15 +744,35 @@ fn document(
         "featured_media": meta.thumbnail_id,
         "comment_status": post.comment_status,
         "ping_status": post.ping_status,
-        "sticky": view.sticky.contains(&post.id),
         "template": meta.template,
-        "format": format,
         "meta": { "footnotes": meta_string(&meta.footnotes) },
-        "categories": categories.iter().map(|term| term.id).collect::<Vec<_>>(),
-        "tags": tags.iter().map(|term| term.id).collect::<Vec<_>>(),
         "class_list": class_list,
-        "_links": links(view.home, post, meta, revisions, &allow),
+        "_links": links(view.kind, view.home, post, meta, revisions, &allow),
     });
+    if let Some(object) = body.as_object_mut() {
+        if view.kind.hierarchical() {
+            object.insert("parent".to_string(), json!(post.parent));
+        }
+        if view.kind.supports_page_attributes() {
+            object.insert("menu_order".to_string(), json!(post.menu_order));
+        }
+        if view.kind.supports_sticky() {
+            object.insert("sticky".to_string(), json!(view.sticky.contains(&post.id)));
+        }
+        if view.kind.supports_formats() {
+            object.insert("format".to_string(), json!(format));
+        }
+        if view.kind.supports_taxonomies() {
+            object.insert(
+                "categories".to_string(),
+                json!(categories.iter().map(|term| term.id).collect::<Vec<_>>()),
+            );
+            object.insert(
+                "tags".to_string(),
+                json!(tags.iter().map(|term| term.id).collect::<Vec<_>>()),
+            );
+        }
+    }
     if view.context == Context::Embed {
         body = keep(body, EMBED_FIELDS);
     }
@@ -519,6 +783,7 @@ fn document(
 }
 
 fn links(
+    kind: PostKind,
     home: &str,
     post: &PostRow,
     meta: &PostMeta,
@@ -526,7 +791,8 @@ fn links(
     allow: &[&str],
 ) -> Value {
     let root = format!("{}/wp-json", home.trim_end_matches('/'));
-    let self_href = format!("{root}/wp/v2/posts/{}", post.id);
+    let base = kind.rest_base();
+    let self_href = format!("{root}/wp/v2/{base}/{}", post.id);
     let revisions = revisions.unwrap_or(RevisionInfo {
         count: 0,
         latest_id: 0,
@@ -536,8 +802,8 @@ fn links(
             "href": self_href,
             "targetHints": { "allow": allow },
         }],
-        "collection": [{ "href": format!("{root}/wp/v2/posts") }],
-        "about": [{ "href": format!("{root}/wp/v2/types/post") }],
+        "collection": [{ "href": format!("{root}/wp/v2/{base}") }],
+        "about": [{ "href": format!("{root}/wp/v2/types/{}", kind.name()) }],
         "author": [{
             "embeddable": true,
             "href": format!("{root}/wp/v2/users/{}", post.author),
@@ -548,29 +814,45 @@ fn links(
         }],
         "version-history": [{
             "count": revisions.count,
-            "href": format!("{root}/wp/v2/posts/{}/revisions", post.id),
+            "href": format!("{root}/wp/v2/{base}/{}/revisions", post.id),
         }],
         "wp:attachment": [{
             "href": format!("{root}/wp/v2/media?parent={}", post.id),
         }],
-        "wp:term": [
-            {
-                "taxonomy": "category",
-                "embeddable": true,
-                "href": format!("{root}/wp/v2/categories?post={}", post.id),
-            },
-            {
-                "taxonomy": "post_tag",
-                "embeddable": true,
-                "href": format!("{root}/wp/v2/tags?post={}", post.id),
-            }
-        ],
         "curies": [{
             "name": "wp",
             "href": "https://api.w.org/{rel}",
             "templated": true,
         }],
     });
+    if let Some(object) = body.as_object_mut() {
+        if kind.hierarchical() && post.parent > 0 {
+            object.insert(
+                "up".to_string(),
+                json!([{
+                    "embeddable": true,
+                    "href": format!("{root}/wp/v2/{base}/{}", post.parent),
+                }]),
+            );
+        }
+        if kind.supports_taxonomies() {
+            object.insert(
+                "wp:term".to_string(),
+                json!([
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": format!("{root}/wp/v2/categories?post={}", post.id),
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": format!("{root}/wp/v2/tags?post={}", post.id),
+                    }
+                ]),
+            );
+        }
+    }
     if meta.thumbnail_id > 0
         && let Some(object) = body.as_object_mut()
     {
@@ -589,7 +871,7 @@ fn links(
             "predecessor-version".to_string(),
             json!([{
                 "id": revisions.latest_id,
-                "href": format!("{root}/wp/v2/posts/{}/revisions/{}", post.id, revisions.latest_id),
+                "href": format!("{root}/wp/v2/{base}/{}/revisions/{}", post.id, revisions.latest_id),
             }]),
         );
     }
@@ -602,32 +884,39 @@ fn links(
 }
 
 fn item_methods(
+    kind: PostKind,
     user_id: i64,
     caps: &wp_core::caps::Capabilities,
     post: &PostRow,
 ) -> Vec<&'static str> {
     let mut methods = Vec::new();
-    if can_read_post(user_id, caps, post.author, &post.status) {
+    if can_read(kind, user_id, caps, post.author, &post.status) {
         methods.push("GET");
     }
-    if can_edit_post(user_id, caps, post.author, &post.status) {
+    if can_edit(kind, user_id, caps, post.author, &post.status) {
         methods.extend(["POST", "PUT", "PATCH"]);
     }
-    if can_delete_post(user_id, caps, post.author, &post.status) {
+    if can_delete(kind, user_id, caps, post.author, &post.status) {
         methods.push("DELETE");
     }
     methods
 }
 
-fn collection_allow(principal: &crate::auth::Principal) -> &'static str {
-    if can_create_posts(&principal.caps) {
+fn collection_allow(kind: PostKind, principal: &crate::auth::Principal) -> &'static str {
+    if can_create(kind, &principal.caps) {
         "GET, POST"
     } else {
         "GET"
     }
 }
 
-fn collection_link(home: &str, pairs: &[(String, String)], page: i64, max_pages: i64) -> String {
+fn collection_link(
+    home: &str,
+    rest_base: &str,
+    pairs: &[(String, String)],
+    page: i64,
+    max_pages: i64,
+) -> String {
     let mut parts = Vec::new();
     if page > 1 {
         let mut prev = page - 1;
@@ -636,13 +925,13 @@ fn collection_link(home: &str, pairs: &[(String, String)], page: i64, max_pages:
         }
         parts.push(format!(
             "<{}>; rel=\"prev\"",
-            query::page_url(home, pairs, prev)
+            query::collection_page_url(home, rest_base, pairs, prev)
         ));
     }
     if max_pages > page {
         parts.push(format!(
             "<{}>; rel=\"next\"",
-            query::page_url(home, pairs, page + 1)
+            query::collection_page_url(home, rest_base, pairs, page + 1)
         ));
     }
     if parts.is_empty() {
@@ -881,6 +1170,9 @@ mod tests {
             any_status: false,
             categories: Vec::new(),
             tags: Vec::new(),
+            parents: Vec::new(),
+            parent_exclude: Vec::new(),
+            menu_order: None,
             sticky: None,
             fields: None,
             password: None,
@@ -893,10 +1185,10 @@ mod tests {
         let mut query = parsed();
         query.search = "lighthouse".to_string();
         query.search_terms = vec!["lighthouse".to_string()];
-        assert!(list_query(&query, &[], false).exclude_passwords);
-        assert!(!list_query(&query, &[], true).exclude_passwords);
+        assert!(list_query(&query, &[], false, PostKind::Post).exclude_passwords);
+        assert!(!list_query(&query, &[], true, PostKind::Post).exclude_passwords);
         query.search_terms.clear();
-        assert!(!list_query(&query, &[], false).exclude_passwords);
+        assert!(!list_query(&query, &[], false, PostKind::Post).exclude_passwords);
     }
 
     #[test]
@@ -904,8 +1196,45 @@ mod tests {
         let mut query = parsed();
         query.statuses = vec!["any".to_string(), "trash".to_string()];
         query.any_status = true;
-        let listed = list_query(&query, &[], true);
+        let listed = list_query(&query, &[], true, PostKind::Post);
         assert!(listed.any_status);
         assert_eq!(listed.statuses, ["any", "trash"]);
+    }
+
+    #[test]
+    fn page_query_uses_the_page_type_and_absolute_parents() {
+        let mut query = parsed();
+        query.parents = vec![-26, 0];
+        query.parent_exclude = vec![-1];
+        query.menu_order = Some(-4);
+        query.orderby = PostOrder::MenuOrder;
+        let listed = list_query(&query, &[], false, PostKind::Page);
+        assert_eq!(listed.post_type, "page");
+        assert_eq!(listed.parents, [26, 0]);
+        assert_eq!(listed.parent_exclude, [1]);
+        assert_eq!(listed.menu_order, Some(4));
+        assert_eq!(listed.orderby, PostOrder::MenuOrder);
+        query.menu_order = Some(0);
+        assert_eq!(
+            list_query(&query, &[], false, PostKind::Page).menu_order,
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn page_ancestors_are_root_first_and_stop_on_a_cycle() {
+        let mut parents = BTreeMap::new();
+        parents.insert(26, (0, "handbook".to_string()));
+        parents.insert(27, (26, "installation".to_string()));
+        parents.insert(40, (41, "child".to_string()));
+        parents.insert(41, (40, "parent".to_string()));
+        parents.insert(42, (42, "self".to_string()));
+        assert_eq!(
+            ancestor_slugs(&parents, 27, 26),
+            vec!["handbook".to_string()]
+        );
+        assert!(ancestor_slugs(&parents, 26, 0).is_empty());
+        assert_eq!(ancestor_slugs(&parents, 40, 41), vec!["parent".to_string()]);
+        assert!(ancestor_slugs(&parents, 42, 42).is_empty());
     }
 }

@@ -13,7 +13,8 @@ mod users;
 pub use config::{Config, TablePrefix};
 pub use error::Error;
 pub use posts::{
-    PostList, PostListQuery, PostMeta, PostOrder, PostRow, PostTerms, RevisionInfo, TermRecord,
+    PostList, PostListQuery, PostMeta, PostOrder, PostParents, PostRow, PostTerms, RevisionInfo,
+    TermRecord,
 };
 pub use terms::{TermList, TermListQuery, TermOrder, TermParents, TermRow};
 pub use users::DbUser;

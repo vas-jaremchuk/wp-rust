@@ -28,6 +28,7 @@ pub struct PostRow {
     pub modified: String,
     pub modified_gmt: String,
     pub parent: i64,
+    pub menu_order: i64,
     pub guid: String,
     pub post_type: String,
 }
@@ -45,11 +46,16 @@ pub enum PostOrder {
     Parent,
     Relevance,
     IncludeSlugs,
+    MenuOrder,
 }
 
-/// Filters for `GET /wp/v2/posts`. Empty `include` matches nothing.
+/// `post_id → (parent, slug)` for hierarchical permalinks.
+pub type PostParents = BTreeMap<i64, (i64, String)>;
+
+/// Filters for `GET /wp/v2/posts` and `GET /wp/v2/pages`. Empty `include` matches nothing.
 #[derive(Debug, Clone)]
 pub struct PostListQuery {
+    pub post_type: String,
     pub statuses: Vec<String>,
     /// `status=any` skips the status filter. `statuses` is then ignored.
     pub any_status: bool,
@@ -63,6 +69,12 @@ pub struct PostListQuery {
     pub authors: Vec<i64>,
     pub categories: Vec<i64>,
     pub tags: Vec<i64>,
+    /// `post_parent__in`. Empty means the client did not constrain parents.
+    pub parents: Vec<i64>,
+    /// `post_parent__not_in`.
+    pub parent_exclude: Vec<i64>,
+    /// Set only when the client sent `menu_order`, including `0`.
+    pub menu_order: Option<i64>,
     pub before: Option<String>,
     pub after: Option<String>,
     pub order_desc: bool,
@@ -115,7 +127,7 @@ enum Bind {
 }
 
 impl Db {
-    /// Published (or otherwise filtered) posts of type `post`.
+    /// Published (or otherwise filtered) rows of `query.post_type`.
     pub async fn list_posts(&self, query: &PostListQuery) -> Result<PostList, Error> {
         let posts = self.table_name("posts");
         let (filter_sql, filter_binds) = where_clause(self, query);
@@ -153,6 +165,29 @@ impl Db {
             .fetch_optional(&self.pool)
             .await?;
         row.as_ref().map(read_post).transpose()
+    }
+
+    /// Id, parent, and slug for every row of `post_type`, for page permalinks.
+    pub async fn post_parents(&self, post_type: &str) -> Result<PostParents, Error> {
+        let mut parents = BTreeMap::new();
+        if post_type.is_empty() {
+            return Ok(parents);
+        }
+        let posts = self.table_name("posts");
+        let sql = format!(
+            "SELECT CAST(p.ID AS SIGNED) AS id, CAST(p.post_parent AS SIGNED) AS parent, \
+             p.post_name AS slug FROM {posts} p WHERE p.post_type = ?"
+        );
+        let rows = bind_all(&sql, &[Bind::Text(post_type.to_string())])
+            .fetch_all(&self.pool)
+            .await?;
+        for row in rows {
+            let id: i64 = row.try_get("id")?;
+            let parent: i64 = row.try_get("parent")?;
+            let slug: String = row.try_get("slug")?;
+            parents.insert(id, (parent, slug));
+        }
+        Ok(parents)
     }
 
     /// Categories, tags, and post formats for these post ids, ordered by name.
@@ -283,6 +318,7 @@ p.post_name AS slug, \
 DATE_FORMAT(p.post_modified, '%Y-%m-%d %H:%i:%s') AS modified, \
 DATE_FORMAT(p.post_modified_gmt, '%Y-%m-%d %H:%i:%s') AS modified_gmt, \
 CAST(p.post_parent AS SIGNED) AS parent, \
+CAST(p.menu_order AS SIGNED) AS menu_order, \
 p.guid AS guid, \
 p.post_type AS post_type";
 
@@ -290,7 +326,7 @@ fn where_clause(db: &Db, query: &PostListQuery) -> (String, Vec<Bind>) {
     let relationships = db.table_name("term_relationships");
     let taxonomy = db.table_name("term_taxonomy");
     let mut sql = String::from("p.post_type = ?");
-    let mut binds = vec![Bind::Text("post".to_string())];
+    let mut binds = vec![Bind::Text(query.post_type.clone())];
     let (status_sql, status_binds) = status_predicate(query);
     if !status_sql.is_empty() {
         sql.push_str(" AND ");
@@ -322,6 +358,11 @@ fn where_clause(db: &Db, query: &PostListQuery) -> (String, Vec<Bind>) {
     }
     if !query.authors.is_empty() {
         push_in_i64(&mut sql, &mut binds, "p.post_author", &query.authors);
+    }
+    push_parent_filters(&mut sql, &mut binds, query);
+    if let Some(menu_order) = query.menu_order {
+        sql.push_str(" AND p.menu_order = ?");
+        binds.push(Bind::I64(menu_order));
     }
     if !query.categories.is_empty() {
         push_term_filter(
@@ -416,6 +457,7 @@ fn order_clause(query: &PostListQuery) -> (String, Vec<Bind>) {
         PostOrder::Include => field_order("p.ID", query.include.as_deref().unwrap_or(&[])),
         PostOrder::IncludeSlugs => field_order_text("p.post_name", &query.slugs),
         PostOrder::Relevance => relevance_order(&query.search_terms),
+        PostOrder::MenuOrder => ("p.menu_order".to_string(), Vec::new()),
     };
     if expression.is_empty() {
         (format!("p.post_date {direction}"), Vec::new())
@@ -462,6 +504,16 @@ fn push_in(sql: &mut String, binds: &mut Vec<Bind>, column: &str, values: &[Stri
     sql.push_str(&format!(" AND {column} IN ({marks})"));
     for value in values {
         binds.push(Bind::Text(value.clone()));
+    }
+}
+
+/// `WP_Query` applies `post_parent__in` and `post_parent__not_in` with
+/// if/elseif. A non-empty `parent` list wins and `parent_exclude` is ignored.
+fn push_parent_filters(sql: &mut String, binds: &mut Vec<Bind>, query: &PostListQuery) {
+    if !query.parents.is_empty() {
+        push_in_i64(sql, binds, "p.post_parent", &query.parents);
+    } else if !query.parent_exclude.is_empty() {
+        push_not_in_i64(sql, binds, "p.post_parent", &query.parent_exclude);
     }
 }
 
@@ -527,6 +579,7 @@ fn read_post(row: &MySqlRow) -> Result<PostRow, Error> {
         modified: optional_string(row, "modified")?,
         modified_gmt: optional_string(row, "modified_gmt")?,
         parent: row.try_get("parent")?,
+        menu_order: row.try_get("menu_order")?,
         guid: row.try_get("guid")?,
         post_type: row.try_get("post_type")?,
     })
@@ -543,6 +596,7 @@ mod tests {
 
     fn statuses(names: &[&str], any_status: bool) -> PostListQuery {
         PostListQuery {
+            post_type: "post".to_string(),
             statuses: names.iter().map(|name| (*name).to_string()).collect(),
             any_status,
             search_terms: Vec::new(),
@@ -553,6 +607,9 @@ mod tests {
             authors: Vec::new(),
             categories: Vec::new(),
             tags: Vec::new(),
+            parents: Vec::new(),
+            parent_exclude: Vec::new(),
+            menu_order: None,
             before: None,
             after: None,
             order_desc: true,
@@ -591,5 +648,34 @@ mod tests {
         let (sql, binds) = status_predicate(&statuses(&["publish"], false));
         assert_eq!(sql, "p.post_status IN (?)");
         assert_eq!(texts(&binds), ["publish"]);
+    }
+
+    #[test]
+    fn parent_list_suppresses_parent_exclude() {
+        let mut query = statuses(&["publish"], false);
+        query.parents = vec![0];
+        query.parent_exclude = vec![26];
+        let mut sql = String::new();
+        let mut binds = Vec::new();
+        push_parent_filters(&mut sql, &mut binds, &query);
+        assert_eq!(sql, " AND p.post_parent IN (?)");
+        assert!(matches!(binds.as_slice(), [Bind::I64(0)]));
+
+        query.parents.clear();
+        sql.clear();
+        binds.clear();
+        push_parent_filters(&mut sql, &mut binds, &query);
+        assert_eq!(sql, " AND p.post_parent NOT IN (?)");
+        assert!(matches!(binds.as_slice(), [Bind::I64(26)]));
+    }
+
+    #[test]
+    fn menu_order_sorts_by_that_column() {
+        let mut query = statuses(&["publish"], false);
+        query.orderby = PostOrder::MenuOrder;
+        query.order_desc = false;
+        let (sql, binds) = order_clause(&query);
+        assert_eq!(sql, "p.menu_order ASC");
+        assert!(binds.is_empty());
     }
 }
