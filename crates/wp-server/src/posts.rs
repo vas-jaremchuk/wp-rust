@@ -3,7 +3,7 @@
 //! Pages use this module's collection and item handlers. They are not a copy.
 
 use crate::AppState;
-use crate::auth::{authenticate, database_error};
+use crate::auth::{database_error, resolve};
 use crate::error::RestError;
 use crate::query::{self, CollectionQuery, Context};
 use axum::Json;
@@ -15,8 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use wp_core::content::{render_content, render_excerpt};
 use wp_core::php::{PhpValue, maybe_unserialize};
 use wp_core::post::{
-    PostKind, PostPassword, PostTerm, can_create, can_delete, can_edit, can_read, content_hidden,
-    front_page_permalink, mysql_to_rfc3339, page_permalink, post_class_list, post_permalink,
+    PostKind, PostPassword, PostTerm, block_version, can_create, can_delete, can_edit, can_read,
+    content_hidden, front_page_permalink, mysql_to_rfc3339, page_permalink, post_class_list,
+    post_permalink, sample_generated_slug, sample_permalink_is_plain, sample_permalink_template,
     sticky_ids,
 };
 use wp_db::{
@@ -503,13 +504,7 @@ pub(crate) async fn principal(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<crate::auth::Principal, RestError> {
-    let Some(db) = &state.db else {
-        if headers.get(header::AUTHORIZATION).is_some() {
-            return Err(database_unavailable());
-        }
-        return Ok(crate::auth::Principal::anonymous());
-    };
-    authenticate(db, headers).await
+    resolve(state.db.as_ref(), headers).await
 }
 
 struct FrontPage {
@@ -776,6 +771,9 @@ fn document(
             );
         }
     }
+    if view.context == Context::Edit {
+        add_edit_fields(&mut body, post, view);
+    }
     if view.context == Context::Embed {
         body = keep(body, EMBED_FIELDS);
     }
@@ -783,6 +781,58 @@ fn document(
         body = filter_fields(&body, fields);
     }
     body
+}
+
+fn add_edit_fields(body: &mut Value, post: &PostRow, view: &View<'_>) {
+    let Some(object) = body.as_object_mut() else {
+        return;
+    };
+    if let Some(title) = object.get_mut("title").and_then(Value::as_object_mut) {
+        title.insert("raw".to_string(), json!(post.title));
+    }
+    if let Some(content) = object.get_mut("content").and_then(Value::as_object_mut) {
+        content.insert("raw".to_string(), json!(post.content));
+        content.insert(
+            "block_version".to_string(),
+            json!(block_version(&post.content)),
+        );
+    }
+    if let Some(excerpt) = object.get_mut("excerpt").and_then(Value::as_object_mut) {
+        excerpt.insert("raw".to_string(), json!(post.excerpt));
+    }
+    if let Some(guid) = object.get_mut("guid").and_then(Value::as_object_mut) {
+        guid.insert("raw".to_string(), json!(post.guid));
+    }
+    object.insert("password".to_string(), json!(post.password));
+    let ancestors = ancestor_slugs(view.parents, post.id, post.parent);
+    let ancestor_refs: Vec<&str> = ancestors.iter().map(String::as_str).collect();
+    let template = if let Some(link) =
+        front_page_permalink(view.home, view.show_on_front, view.page_on_front, post.id)
+    {
+        link
+    } else {
+        let readable = can_read(
+            view.kind,
+            view.user_id,
+            view.caps,
+            post.author,
+            &post.status,
+        );
+        sample_permalink_template(
+            view.home,
+            view.structure,
+            view.kind.hierarchical(),
+            post.id,
+            &post.date,
+            &ancestor_refs,
+            sample_permalink_is_plain(&post.status, readable),
+        )
+    };
+    object.insert("permalink_template".to_string(), json!(template));
+    object.insert(
+        "generated_slug".to_string(),
+        json!(sample_generated_slug(&post.title, post.id)),
+    );
 }
 
 fn links(

@@ -3,7 +3,8 @@
 //! Anonymous requests list only users with a published post of a core
 //! `show_in_rest` type (`has_published_posts`). The view shape is `id`, `name`,
 //! `url`, `description`, `link`, `slug`, `avatar_urls`, `meta`, and `_links`.
-//! Email, login, and roles are not part of that shape.
+//! Email, login, and roles are not part of that shape. `GET /wp/v2/users/me`
+//! and `context=edit` add them for a caller who is allowed to edit the user.
 
 use crate::AppState;
 use crate::auth::database_error;
@@ -15,11 +16,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use wp_core::caps::Capabilities;
+use wp_core::caps::UserGrant;
 use wp_core::user::{
     AVATAR_SIZES, AuthorLink, REST_POST_TYPES, author_link, gravatar_default_arg,
     gravatar_rating_arg, gravatar_url, show_avatars,
 };
-use wp_db::{PublicUser, UserListQuery, UserOrder, UserSearchColumn};
+use wp_db::{PublicUser, UserListQuery, UserOrder, UserProfile, UserSearchColumn};
 
 const ANONYMOUS_SEARCH: [UserSearchColumn; 4] = [
     UserSearchColumn::Id,
@@ -42,6 +44,14 @@ pub async fn get_user(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
+    if id == "me" {
+        return me_from_headers(
+            &state,
+            request.uri().query().unwrap_or(""),
+            request.headers(),
+        )
+        .await;
+    }
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
         return fail(&state.site.home, posts::no_route(), None);
     }
@@ -52,6 +62,15 @@ pub async fn get_user(
         request.headers(),
     )
     .await
+}
+
+/// `GET /wp/v2/users/me`. Anonymous callers get `rest_not_logged_in`.
+pub async fn current_user(
+    State(state): State<AppState>,
+    principal: crate::auth::Principal,
+    request: Request,
+) -> Response {
+    render_me(&state, principal, request.uri().query().unwrap_or("")).await
 }
 
 /// `?rest_route=/wp/v2/users`. [`None`] when `path` is some other route.
@@ -75,10 +94,90 @@ async fn dispatch(state: &AppState, rest: &str, query: &str, headers: &HeaderMap
     let Some(id) = rest.strip_prefix('/') else {
         return fail(&state.site.home, posts::no_route(), None);
     };
+    if id == "me" {
+        return me_from_headers(state, query, headers).await;
+    }
     if id.is_empty() || id.contains('/') || !id.bytes().all(|byte| byte.is_ascii_digit()) {
         return fail(&state.site.home, posts::no_route(), None);
     }
     one(state, id, query, headers).await
+}
+
+async fn me_from_headers(state: &AppState, query: &str, headers: &HeaderMap) -> Response {
+    let principal = match posts::principal(state, headers).await {
+        Ok(principal) => principal,
+        Err(err) => return fail(&state.site.home, err, None),
+    };
+    render_me(state, principal, query).await
+}
+
+async fn render_me(state: &AppState, principal: crate::auth::Principal, query: &str) -> Response {
+    let home = state.site.home.clone();
+    let allow = me_allow(&principal);
+    let parsed = match query::parse_item(query) {
+        Ok(parsed) => parsed,
+        Err(err) => return fail(&home, err, Some(allow)),
+    };
+    if !principal.logged_in() {
+        return fail(&home, not_logged_in(), Some("GET"));
+    }
+    let Some(db) = &state.db else {
+        return fail(&home, posts::database_unavailable(), Some(allow));
+    };
+    let user = match db.public_user(principal.id).await {
+        Ok(user) => user,
+        Err(err) => return fail(&home, database_error(err), Some(allow)),
+    };
+    let Some(user) = user else {
+        return fail(&home, invalid_id(), None);
+    };
+    let edit = if parsed.context == Context::Edit {
+        match load_edit(db, principal.id).await {
+            Ok(edit) => Some(edit),
+            Err(err) => return fail(&home, err, Some(allow)),
+        }
+    } else {
+        None
+    };
+    let options = match load_options(db).await {
+        Ok(options) => options,
+        Err(err) => return fail(&home, err, Some(allow)),
+    };
+    let methods = self_methods(&principal, user.id, true);
+    let header = methods.as_ref().map(|(header, _)| *header);
+    posts::respond(
+        StatusCode::OK,
+        document(
+            &user,
+            &options,
+            &home,
+            parsed.context,
+            parsed.fields.as_deref(),
+            methods,
+            edit.as_ref(),
+        ),
+        header,
+        &[("Link", posts::api_link(&home))],
+    )
+}
+
+fn me_allow(principal: &crate::auth::Principal) -> &'static str {
+    if !principal.logged_in() {
+        return "GET";
+    }
+    if principal.caps.can("delete_users") {
+        "GET, POST, PUT, PATCH, DELETE"
+    } else {
+        "GET, POST, PUT, PATCH"
+    }
+}
+
+fn not_logged_in() -> RestError {
+    RestError::new(
+        "rest_not_logged_in",
+        "You are not currently logged in.",
+        StatusCode::UNAUTHORIZED,
+    )
 }
 
 async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Response {
@@ -146,12 +245,25 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
     };
     let mut users = Vec::with_capacity(listed.users.len());
     for user in &listed.users {
+        // `get_items` drops rows the caller cannot `edit_user` when the context
+        // is edit. `X-WP-Total` stays the unfiltered query total.
+        if parsed.context == Context::Edit && !can_edit_user(&principal, user.id) {
+            continue;
+        }
         let published =
             match row_is_published(db, &principal, user.id, published_types.is_some()).await {
                 Ok(published) => published,
                 Err(err) => return fail(&home, err, allow_header(true, post_allowed)),
             };
         let methods = self_methods(&principal, user.id, published);
+        let edit = if parsed.context == Context::Edit {
+            match load_edit(db, user.id).await {
+                Ok(edit) => Some(edit),
+                Err(err) => return fail(&home, err, allow_header(true, post_allowed)),
+            }
+        } else {
+            None
+        };
         users.push(document(
             user,
             &options,
@@ -159,6 +271,7 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
             parsed.context,
             parsed.fields.as_deref(),
             methods,
+            edit.as_ref(),
         ));
     }
     let max_pages = total_pages(listed.total, parsed.per_page);
@@ -218,6 +331,14 @@ async fn one(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> Re
     };
     let methods = self_methods(&principal, id, true);
     let allow = methods.as_ref().map(|(header, _)| *header);
+    let edit = if parsed.context == Context::Edit {
+        match load_edit(db, id).await {
+            Ok(edit) => Some(edit),
+            Err(err) => return fail(&home, err, allow),
+        }
+    } else {
+        None
+    };
     posts::respond(
         StatusCode::OK,
         document(
@@ -227,6 +348,7 @@ async fn one(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> Re
             parsed.context,
             parsed.fields.as_deref(),
             methods,
+            edit.as_ref(),
         ),
         allow,
         &[("Link", posts::api_link(&home))],
@@ -261,6 +383,82 @@ async fn raw_option(db: &wp_db::Db, name: &str) -> Result<String, RestError> {
         .map_err(database_error)
 }
 
+struct EditUser {
+    username: String,
+    first_name: String,
+    last_name: String,
+    email: String,
+    locale: String,
+    nickname: String,
+    registered_date: String,
+    roles: Vec<String>,
+    capabilities: Vec<(String, bool)>,
+    extra: Vec<(String, bool)>,
+}
+
+async fn load_edit(db: &wp_db::Db, id: i64) -> Result<EditUser, RestError> {
+    let profile = db
+        .user_profile(id)
+        .await
+        .map_err(database_error)?
+        .unwrap_or_else(|| UserProfile {
+            login: String::new(),
+            email: String::new(),
+            registered: String::new(),
+            first_name: String::new(),
+            last_name: String::new(),
+            nickname: String::new(),
+            locale: String::new(),
+            capabilities: String::new(),
+        });
+    let roles_key = format!("{}user_roles", db.prefix());
+    let roles_raw = raw_option(db, &roles_key).await?;
+    let wplang = raw_option(db, "WPLANG").await?;
+    let grant = UserGrant::from_stored(profile.capabilities.as_bytes(), roles_raw.as_bytes());
+    Ok(EditUser {
+        username: profile.login,
+        first_name: profile.first_name,
+        last_name: profile.last_name,
+        email: profile.email,
+        locale: user_locale(&profile.locale, &wplang),
+        nickname: profile.nickname,
+        registered_date: registered_date(&profile.registered),
+        roles: grant.roles,
+        capabilities: grant.caps.entries().to_vec(),
+        extra: grant.extra,
+    })
+}
+
+/// `get_user_locale`: a stored locale wins. Otherwise `WPLANG`, or `en_US`.
+fn user_locale(stored: &str, wplang: &str) -> String {
+    if !stored.is_empty() {
+        return stored.to_string();
+    }
+    if wplang.is_empty() || wplang == "0" || wplang == "en_US" {
+        "en_US".to_string()
+    } else {
+        wplang.to_string()
+    }
+}
+
+/// `gmdate( 'c', strtotime( user_registered ) )` with WordPress's UTC timezone.
+fn registered_date(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.len() >= 19 && raw.as_bytes().get(..4) != Some(b"0000") {
+        format!("{}T{}+00:00", &raw[..10], &raw[11..19])
+    } else {
+        "1970-01-01T00:00:00+00:00".to_string()
+    }
+}
+
+fn cap_object(entries: &[(String, bool)]) -> Value {
+    let mut map = serde_json::Map::new();
+    for (name, enabled) in entries {
+        map.insert(name.clone(), Value::Bool(*enabled));
+    }
+    Value::Object(map)
+}
+
 fn document(
     user: &PublicUser,
     options: &SiteOptions,
@@ -268,6 +466,7 @@ fn document(
     context: Context,
     fields: Option<&[String]>,
     methods: Option<(&str, Value)>,
+    edit: Option<&EditUser>,
 ) -> Value {
     let link = author_link(AuthorLink {
         home,
@@ -298,6 +497,21 @@ fn document(
         && let Some(object) = body.as_object_mut()
     {
         object.insert("meta".to_string(), json!([]));
+    }
+    if context == Context::Edit
+        && let Some(edit) = edit
+        && let Some(object) = body.as_object_mut()
+    {
+        object.insert("username".to_string(), json!(edit.username));
+        object.insert("first_name".to_string(), json!(edit.first_name));
+        object.insert("last_name".to_string(), json!(edit.last_name));
+        object.insert("email".to_string(), json!(edit.email));
+        object.insert("locale".to_string(), json!(edit.locale));
+        object.insert("nickname".to_string(), json!(edit.nickname));
+        object.insert("registered_date".to_string(), json!(edit.registered_date));
+        object.insert("roles".to_string(), json!(edit.roles));
+        object.insert("capabilities".to_string(), cap_object(&edit.capabilities));
+        object.insert("extra_capabilities".to_string(), cap_object(&edit.extra));
     }
     if let Some(object) = body.as_object_mut() {
         object.insert("_links".to_string(), user_links(home, user.id, methods));
