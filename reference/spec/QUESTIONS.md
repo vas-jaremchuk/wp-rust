@@ -27,3 +27,17 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-06, issue 4.** `wp_authenticate_application_password` strips non-alphanumeric characters (`preg_replace('/[^a-z\d]/i', '', $password)`) before `WP_Application_Passwords::check_password`. `check` does not strip. Confirm that belongs with authentication.
 
 - **2026-12-06, issue 4.** The non-prefix branch of `wp_check_password` is `password_verify`, which also accepts argon2i and argon2id when PHP is built with them. `check` verifies bcrypt (`$2a$`, `$2b$`, `$2y$`) on that branch and returns false for argon2. Confirm argon2 can wait.
+
+- **2026-12-06, issue 5.** `content.rendered` and a generated `excerpt.rendered` run `wpautop` only. Shortcodes stay as text. `do_shortcode`, `shortcode_unautop`, `do_blocks`, `wptexturize`, `convert_smilies`, `convert_chars`, and `wp_filter_content_tags` are not applied. The fixture bodies are one plain paragraph, so the recorded posts still match. Confirm that reduced filter list until a later issue needs the rest of `the_content`.
+
+- **2026-12-06, issue 5.** `_fields` filters the post object. `_embed` is accepted and ignored: users, media, terms, and comments are not implemented, so there is nothing to embed. Confirm `_embed` can wait for those routes.
+
+- **2026-12-06, issue 5.** `02-rest-api.md` says a non-viewable post is 404 `rest_post_invalid_id`. WordPress 6.8 `get_item_permissions_check` returns 401 `rest_forbidden` (403 when logged in) when the post exists and `check_read_permission` is false, and 404 only when the id is missing, not a post, or the wrong type. This server follows WordPress. Confirm the summary should be updated.
+
+- **2026-12-06, issue 5.** A successful application-password check does not write `last_used` or `last_ip`. The fixture recorder clears those fields after the authenticated request, and updating them would change the shared test database. Confirm reads should leave the password row unchanged.
+
+- **2026-12-06, issue 5.** `search` splits on whitespace and requires every term in the title, excerpt, or content. WordPress also drops stopwords, drops a one-letter term, keeps a quoted phrase together, treats a leading `-` as exclusion, and searches the whole string as one term when every token was dropped or there are more than nine. Anonymous search does omit password-protected rows, as `WP_Query` does. The fixture search is the single word `lighthouse`. Confirm the reduced parser until a later issue needs the rest of `WP_Query::parse_search`.
+
+- **2026-12-06, issue 5.** `before` and `after` shift a zoned timestamp by the same `gmt_offset` approximation the REST index uses (issue 3), not a zoneinfo database, so daylight-saving is not applied. A value with no zone is left as site-local clock time. Confirm that matches the index decision.
+
+- **2026-12-06, issue 5.** `has-post-thumbnail` is added whenever a thumbnail id is set and the password is not still required. WordPress also requires `current_theme_supports( 'post-thumbnails' )`. The fixture theme supports thumbnails, and this server does not load themes. Confirm the class should stay tied to the thumbnail id.

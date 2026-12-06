@@ -1,5 +1,10 @@
 //! HTTP layer. Routes follow WordPress URLs so existing clients keep working.
 
+mod auth;
+mod error;
+mod posts;
+mod query;
+
 use axum::{Json, Router, extract::State, routing::get};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -17,6 +22,8 @@ const NAMESPACES: &[&str] = &[
 #[derive(Clone, Default)]
 pub struct AppState {
     pub site: Arc<SiteInfo>,
+    /// `None` when the process was started with `WP_NO_DB=1`.
+    pub db: Option<wp_db::Db>,
 }
 
 pub fn app(state: AppState) -> Router {
@@ -24,6 +31,12 @@ pub fn app(state: AppState) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/wp-json", get(rest_index))
         .route("/wp-json/", get(rest_index))
+        .route("/wp-json/wp/v2/posts", get(posts::list_posts))
+        .route("/wp-json/wp/v2/posts/", get(posts::list_posts))
+        .route("/wp-json/wp/v2/posts/{id}", get(posts::get_post))
+        .route("/wp-json/wp/v2/posts/{id}/", get(posts::get_post))
+        .route("/", get(posts::rest_route))
+        .route("/index.php", get(posts::rest_route))
         .with_state(state)
 }
 
@@ -48,6 +61,7 @@ pub async fn state_from_env() -> Result<AppState, wp_db::Error> {
     let site = load_site(&db).await?;
     Ok(AppState {
         site: Arc::new(site),
+        db: Some(db),
     })
 }
 
