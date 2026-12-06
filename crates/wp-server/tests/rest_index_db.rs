@@ -15,6 +15,7 @@ async fn rest_index_matches_fixture_site_fields() {
     let site = wp_server::load_site(&db).await.expect("site options");
     let app = wp_server::app(AppState {
         site: Arc::new(site),
+        db: Some(db),
     });
 
     let health = app

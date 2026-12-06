@@ -3,8 +3,11 @@
 //! Behaviour here must match WordPress core (see `reference/spec/`). When it does not,
 //! the WordPress source is right and this crate is wrong.
 
+pub mod caps;
+pub mod content;
 pub mod password;
 pub mod php;
+pub mod post;
 
 /// The WordPress release whose behaviour this project reproduces.
 pub const WP_COMPAT_VERSION: &str = "6.8";
@@ -33,6 +36,12 @@ pub struct GmtOffset {
 
 impl GmtOffset {
     pub const ZERO: Self = Self { hundredths: 0 };
+
+    /// Seconds east of UTC. One hundredth of an hour is 36 seconds.
+    #[must_use]
+    pub fn seconds_east(self) -> i32 {
+        self.hundredths.saturating_mul(36)
+    }
 }
 
 /// `gmt_offset` on the REST index: a computed number, or the stored string.
@@ -109,6 +118,18 @@ impl SiteInfo {
             home,
             gmt_offset: rest_gmt_offset(options.timezone_string, options.gmt_offset),
             timezone_string: options.timezone_string.to_string(),
+        }
+    }
+
+    /// Site offset for `post_date` comparisons (`WP_Date_Query` with `wp_timezone`).
+    ///
+    /// Named zones that this crate does not open use the stored `gmt_offset`, the
+    /// same approximation as the REST index (see `reference/spec/QUESTIONS.md`).
+    #[must_use]
+    pub fn utc_offset_seconds(&self) -> i32 {
+        match &self.gmt_offset {
+            SiteGmtOffset::Hours(offset) => offset.seconds_east(),
+            SiteGmtOffset::Raw(value) => parse_stored_offset(value).seconds_east(),
         }
     }
 }
@@ -249,6 +270,7 @@ mod tests {
         assert_eq!(site.url, "http://wp.test");
         assert_eq!(site.home, "http://wp.test");
         assert_eq!(site.timezone_string, "UTC");
+        assert_eq!(site.utc_offset_seconds(), 0);
         assert_eq!(
             serde_json::to_value(&site.gmt_offset).unwrap(),
             serde_json::json!(0)
@@ -320,6 +342,7 @@ mod tests {
             serde_json::to_value(&stored.gmt_offset).unwrap(),
             serde_json::json!("5.5")
         );
+        assert_eq!(stored.utc_offset_seconds(), 5 * 3600 + 30 * 60);
         let zero = site("", "", "0", "");
         assert_eq!(
             serde_json::to_value(&zero.gmt_offset).unwrap(),
@@ -336,5 +359,7 @@ mod tests {
             serde_json::to_value(&negative.gmt_offset).unwrap(),
             serde_json::json!(-9.5)
         );
+        assert_eq!(negative.utc_offset_seconds(), -(9 * 3600 + 30 * 60));
+        assert_eq!(west.utc_offset_seconds(), -5 * 3600);
     }
 }
