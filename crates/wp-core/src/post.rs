@@ -12,41 +12,189 @@ pub struct PostTerm {
     pub slug: String,
 }
 
+/// Built-in type served by `WP_REST_Posts_Controller`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostKind {
+    Post,
+    Page,
+}
+
+impl PostKind {
+    /// `post_type` column and the `type` field.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Post => "post",
+            Self::Page => "page",
+        }
+    }
+
+    /// REST collection base (`posts`, `pages`).
+    #[must_use]
+    pub fn rest_base(self) -> &'static str {
+        match self {
+            Self::Post => "posts",
+            Self::Page => "pages",
+        }
+    }
+
+    /// Pages are hierarchical. Posts are not.
+    #[must_use]
+    pub fn hierarchical(self) -> bool {
+        matches!(self, Self::Page)
+    }
+
+    /// Only the `post` type has the sticky flag.
+    #[must_use]
+    pub fn supports_sticky(self) -> bool {
+        matches!(self, Self::Post)
+    }
+
+    /// Only the `post` type supports `post-formats`.
+    #[must_use]
+    pub fn supports_formats(self) -> bool {
+        matches!(self, Self::Post)
+    }
+
+    /// Category and tag taxonomies are registered for posts.
+    #[must_use]
+    pub fn supports_taxonomies(self) -> bool {
+        matches!(self, Self::Post)
+    }
+
+    /// `page-attributes`: `menu_order` on the resource and in the query.
+    #[must_use]
+    pub fn supports_page_attributes(self) -> bool {
+        matches!(self, Self::Page)
+    }
+
+    fn type_caps(self) -> TypeCaps {
+        match self {
+            Self::Post => TypeCaps::POST,
+            Self::Page => TypeCaps::PAGE,
+        }
+    }
+}
+
+/// Primitive capabilities `map_meta_cap` consults for one post type.
+#[derive(Clone, Copy)]
+struct TypeCaps {
+    edit: &'static str,
+    edit_others: &'static str,
+    edit_published: &'static str,
+    edit_private: &'static str,
+    delete: &'static str,
+    delete_others: &'static str,
+    delete_published: &'static str,
+    delete_private: &'static str,
+    read_private: &'static str,
+}
+
+impl TypeCaps {
+    const POST: Self = Self {
+        edit: "edit_posts",
+        edit_others: "edit_others_posts",
+        edit_published: "edit_published_posts",
+        edit_private: "edit_private_posts",
+        delete: "delete_posts",
+        delete_others: "delete_others_posts",
+        delete_published: "delete_published_posts",
+        delete_private: "delete_private_posts",
+        read_private: "read_private_posts",
+    };
+
+    const PAGE: Self = Self {
+        edit: "edit_pages",
+        edit_others: "edit_others_pages",
+        edit_published: "edit_published_pages",
+        edit_private: "edit_private_pages",
+        delete: "delete_pages",
+        delete_others: "delete_others_pages",
+        delete_published: "delete_published_pages",
+        delete_private: "delete_private_pages",
+        read_private: "read_private_pages",
+    };
+}
+
 /// `map_meta_cap` for `edit_post` on the built-in `post` type.
 pub fn can_edit_post(user_id: i64, caps: &Capabilities, author: i64, status: &str) -> bool {
-    caps.allows(edit_caps(user_id, author, status))
+    can_edit(PostKind::Post, user_id, caps, author, status)
+}
+
+/// `map_meta_cap` for `edit_post` / `edit_page`.
+pub fn can_edit(
+    kind: PostKind,
+    user_id: i64,
+    caps: &Capabilities,
+    author: i64,
+    status: &str,
+) -> bool {
+    caps.allows(edit_caps(kind.type_caps(), user_id, author, status))
 }
 
 /// `map_meta_cap` for `delete_post` on the built-in `post` type.
 pub fn can_delete_post(user_id: i64, caps: &Capabilities, author: i64, status: &str) -> bool {
-    caps.allows(delete_caps(user_id, author, status))
+    can_delete(PostKind::Post, user_id, caps, author, status)
+}
+
+/// `map_meta_cap` for `delete_post` / `delete_page`.
+pub fn can_delete(
+    kind: PostKind,
+    user_id: i64,
+    caps: &Capabilities,
+    author: i64,
+    status: &str,
+) -> bool {
+    caps.allows(delete_caps(kind.type_caps(), user_id, author, status))
 }
 
 /// `WP_REST_Posts_Controller::check_read_permission` for a post with no parent.
 ///
 /// Published posts are public. Anything else needs `read_post`.
 pub fn can_read_post(user_id: i64, caps: &Capabilities, author: i64, status: &str) -> bool {
+    can_read(PostKind::Post, user_id, caps, author, status)
+}
+
+/// `check_read_permission` for posts and pages.
+pub fn can_read(
+    kind: PostKind,
+    user_id: i64,
+    caps: &Capabilities,
+    author: i64,
+    status: &str,
+) -> bool {
     if status == "publish" || status == "inherit" {
         return true;
     }
-    caps.allows(read_caps(user_id, author, status))
+    caps.allows(read_caps(kind.type_caps(), user_id, author, status))
 }
 
 /// `create_posts` for the `post` type is `edit_posts`.
 pub fn can_create_posts(caps: &Capabilities) -> bool {
-    caps.can("edit_posts")
+    can_create(PostKind::Post, caps)
+}
+
+/// `create_posts` is `edit_posts` for posts and `edit_pages` for pages.
+pub fn can_create(kind: PostKind, caps: &Capabilities) -> bool {
+    caps.can(kind.type_caps().edit)
 }
 
 /// Statuses other than the default (`publish`) need `edit_posts`, except
 /// `private`, which `read_private_posts` also allows.
 pub fn status_forbidden(status: &str, caps: &Capabilities) -> bool {
+    status_forbidden_for(status, caps, PostKind::Post)
+}
+
+/// Same gate as [`status_forbidden`], using the post type's primitive caps.
+pub fn status_forbidden_for(status: &str, caps: &Capabilities, kind: PostKind) -> bool {
     if status == "publish" {
         return false;
     }
-    if caps.can("edit_posts") {
+    let type_caps = kind.type_caps();
+    if caps.can(type_caps.edit) {
         return false;
     }
-    !(status == "private" && caps.can("read_private_posts"))
+    !(status == "private" && caps.can(type_caps.read_private))
 }
 
 /// `post_password_required` for a REST request.
@@ -93,6 +241,67 @@ pub fn post_permalink(
     format!("{home}{path}")
 }
 
+/// Home URL when this page is the static front page (`get_page_link`).
+///
+/// Checked before [`page_permalink`]. `None` means the hierarchical permalink
+/// should be used.
+#[must_use]
+pub fn front_page_permalink(
+    home: &str,
+    show_on_front: &str,
+    page_on_front: i64,
+    id: i64,
+) -> Option<String> {
+    if show_on_front == "page" && page_on_front > 0 && page_on_front == id {
+        Some(format!("{}/", home.trim_end_matches('/')))
+    } else {
+        None
+    }
+}
+
+/// `_get_page_link` for a page that is not the static front page.
+///
+/// Pretty permalinks use `get_page_uri`: ancestor slugs from the root, then
+/// this page. `ancestors` does not include `slug`. An empty structure, or a
+/// status `wp_force_plain_post_permalink` rejects, uses `?page_id=`. `publish`
+/// is viewable. `private` stays pretty because a REST response only includes a
+/// page the reader can `read_post`. An empty slug does not force the plain
+/// link. The page permastruct is `root` plus `%pagename%`, not the post
+/// structure, so `/blog/` in `/blog/%postname%/` is not part of the path.
+/// `root` is `index.php/` when the structure uses index permalinks. A trailing
+/// slash follows the post structure (`user_trailingslashit`).
+pub fn page_permalink(
+    home: &str,
+    structure: &str,
+    id: i64,
+    status: &str,
+    slug: &str,
+    ancestors: &[&str],
+) -> String {
+    let home = home.trim_end_matches('/');
+    // `private` is pretty here: the caller already applied `read_post`.
+    let plain = !matches!(status, "publish" | "private") || structure.is_empty();
+    if plain {
+        return format!("{home}/?page_id={id}");
+    }
+    let mut path = String::new();
+    // `WP_Rewrite::using_index_permalinks`: structure begins with `index.php`.
+    if structure.trim_start_matches('/').starts_with("index.php") {
+        path.push_str("/index.php");
+    }
+    for part in ancestors.iter().copied().chain(std::iter::once(slug)) {
+        if part.is_empty() {
+            continue;
+        }
+        path.push('/');
+        path.push_str(part);
+    }
+    if structure.ends_with('/') {
+        path.push('/');
+    }
+    format!("{home}{path}")
+}
+
 /// Whether a stored post password hides the body on this request.
 ///
 /// `get_post_class` adds `post-password-required` while the body is hidden,
@@ -108,10 +317,13 @@ pub enum PostPassword {
 ///
 /// Sticky classes are only added on the home query or in wp-admin, so a REST
 /// response does not include `sticky` or `status-sticky`.
+#[allow(clippy::too_many_arguments)]
 pub fn post_class_list(
     id: i64,
+    post_type: &str,
     status: &str,
     format: &str,
+    supports_formats: bool,
     password: PostPassword,
     has_thumbnail: bool,
     categories: &[PostTerm],
@@ -124,11 +336,13 @@ pub fn post_class_list(
     };
     let mut classes = vec![
         format!("post-{id}"),
-        "post".to_string(),
-        "type-post".to_string(),
+        post_type.to_string(),
+        format!("type-{post_type}"),
         format!("status-{status}"),
-        format!("format-{format}"),
     ];
+    if supports_formats {
+        classes.push(format!("format-{format}"));
+    }
     match password {
         PostPassword::Required => classes.push("post-password-required".to_string()),
         PostPassword::Known => classes.push("post-password-protected".to_string()),
@@ -363,45 +577,45 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
     (year as i32, month as u32, day as u32)
 }
 
-fn edit_caps(user_id: i64, author: i64, status: &str) -> Vec<&'static str> {
+fn edit_caps(caps: TypeCaps, user_id: i64, author: i64, status: &str) -> Vec<&'static str> {
     if author != 0 && user_id == author {
         if status == "publish" || status == "future" {
-            vec!["edit_published_posts"]
+            vec![caps.edit_published]
         } else {
-            vec!["edit_posts"]
+            vec![caps.edit]
         }
     } else if status == "publish" || status == "future" {
-        vec!["edit_others_posts", "edit_published_posts"]
+        vec![caps.edit_others, caps.edit_published]
     } else if status == "private" {
-        vec!["edit_others_posts", "edit_private_posts"]
+        vec![caps.edit_others, caps.edit_private]
     } else {
-        vec!["edit_others_posts"]
+        vec![caps.edit_others]
     }
 }
 
-fn delete_caps(user_id: i64, author: i64, status: &str) -> Vec<&'static str> {
+fn delete_caps(caps: TypeCaps, user_id: i64, author: i64, status: &str) -> Vec<&'static str> {
     if author != 0 && user_id == author {
         if status == "publish" || status == "future" {
-            vec!["delete_published_posts"]
+            vec![caps.delete_published]
         } else {
-            vec!["delete_posts"]
+            vec![caps.delete]
         }
     } else if status == "publish" || status == "future" {
-        vec!["delete_others_posts", "delete_published_posts"]
+        vec![caps.delete_others, caps.delete_published]
     } else if status == "private" {
-        vec!["delete_others_posts", "delete_private_posts"]
+        vec![caps.delete_others, caps.delete_private]
     } else {
-        vec!["delete_others_posts"]
+        vec![caps.delete_others]
     }
 }
 
-fn read_caps(user_id: i64, author: i64, status: &str) -> Vec<&'static str> {
+fn read_caps(caps: TypeCaps, user_id: i64, author: i64, status: &str) -> Vec<&'static str> {
     if author != 0 && user_id == author {
         vec!["read"]
     } else if status == "private" {
-        vec!["read_private_posts"]
+        vec![caps.read_private]
     } else {
-        edit_caps(user_id, author, status)
+        edit_caps(caps, user_id, author, status)
     }
 }
 
@@ -572,6 +786,147 @@ mod tests {
     }
 
     #[test]
+    fn page_permalinks_are_hierarchical() {
+        assert_eq!(
+            page_permalink(
+                "http://wp.test",
+                "/%postname%/",
+                28,
+                "publish",
+                "about",
+                &[]
+            ),
+            "http://wp.test/about/"
+        );
+        assert_eq!(
+            page_permalink(
+                "http://wp.test/",
+                "/%postname%/",
+                27,
+                "publish",
+                "installation",
+                &["handbook"]
+            ),
+            "http://wp.test/handbook/installation/"
+        );
+        assert_eq!(
+            page_permalink(
+                "http://wp.test",
+                "/blog/%postname%/",
+                27,
+                "publish",
+                "installation",
+                &["handbook"]
+            ),
+            "http://wp.test/handbook/installation/"
+        );
+        assert_eq!(
+            page_permalink(
+                "http://wp.test",
+                "/%postname%",
+                27,
+                "publish",
+                "installation",
+                &["handbook"]
+            ),
+            "http://wp.test/handbook/installation"
+        );
+        assert_eq!(
+            page_permalink("http://wp.test", "/%postname%/", 30, "draft", "draft", &[]),
+            "http://wp.test/?page_id=30"
+        );
+        assert_eq!(
+            page_permalink(
+                "http://wp.test",
+                "/%postname%/",
+                32,
+                "trash",
+                "trashed",
+                &[]
+            ),
+            "http://wp.test/?page_id=32"
+        );
+        assert_eq!(
+            page_permalink(
+                "http://wp.test",
+                "/%postname%/",
+                33,
+                "inherit",
+                "child",
+                &["handbook"]
+            ),
+            "http://wp.test/?page_id=33"
+        );
+        assert_eq!(
+            page_permalink(
+                "http://wp.test",
+                "/%postname%/",
+                31,
+                "private",
+                "secret",
+                &[]
+            ),
+            "http://wp.test/secret/"
+        );
+        assert_eq!(
+            page_permalink("http://wp.test", "", 26, "publish", "handbook", &[]),
+            "http://wp.test/?page_id=26"
+        );
+        assert_eq!(
+            page_permalink("http://wp.test", "/%postname%/", 34, "publish", "", &[]),
+            "http://wp.test/"
+        );
+        assert_eq!(
+            page_permalink("http://wp.test", "/%postname%", 34, "publish", "", &[]),
+            "http://wp.test"
+        );
+        assert_eq!(
+            page_permalink(
+                "http://wp.test",
+                "/%postname%/",
+                34,
+                "publish",
+                "",
+                &["handbook"]
+            ),
+            "http://wp.test/handbook/"
+        );
+        assert_eq!(
+            page_permalink(
+                "http://wp.test",
+                "/index.php/%postname%/",
+                27,
+                "publish",
+                "installation",
+                &["handbook"]
+            ),
+            "http://wp.test/index.php/handbook/installation/"
+        );
+        assert_eq!(
+            front_page_permalink("http://wp.test", "page", 28, 28).as_deref(),
+            Some("http://wp.test/")
+        );
+        assert_eq!(
+            front_page_permalink("http://wp.test/", "posts", 28, 28),
+            None
+        );
+        assert_eq!(front_page_permalink("http://wp.test", "page", 0, 28), None);
+    }
+
+    #[test]
+    fn page_caps_are_not_post_caps() {
+        let pages = Capabilities::from_stored(br#"a:1:{s:10:"edit_pages";b:1;}"#, b"a:0:{}");
+        assert!(can_create(PostKind::Page, &pages));
+        assert!(!can_create(PostKind::Post, &pages));
+        assert!(!status_forbidden_for("draft", &pages, PostKind::Page));
+        assert!(status_forbidden_for("draft", &pages, PostKind::Post));
+        assert!(can_edit(PostKind::Page, 2, &pages, 2, "draft"));
+        assert!(!can_edit(PostKind::Page, 2, &pages, 1, "publish"));
+        assert!(can_read(PostKind::Page, 0, &pages, 1, "publish"));
+        assert!(!can_read(PostKind::Page, 0, &pages, 1, "private"));
+    }
+
+    #[test]
     fn class_list_matches_the_fixture_shape() {
         let categories = [PostTerm {
             id: 2,
@@ -586,8 +941,10 @@ mod tests {
         assert_eq!(
             post_class_list(
                 1,
+                "post",
                 "publish",
                 "standard",
+                true,
                 PostPassword::Open,
                 true,
                 &categories,
@@ -669,8 +1026,10 @@ mod tests {
     fn password_classes_follow_get_post_class() {
         let required = post_class_list(
             4,
+            "post",
             "publish",
             "standard",
+            true,
             PostPassword::Required,
             true,
             &[],
@@ -686,8 +1045,10 @@ mod tests {
 
         let known = post_class_list(
             4,
+            "post",
             "publish",
             "standard",
+            true,
             PostPassword::Known,
             true,
             &[],
@@ -703,13 +1064,30 @@ mod tests {
         }];
         let classes = post_class_list(
             4,
+            "post",
             "publish",
             "standard",
+            true,
             PostPassword::Open,
             false,
             &categories,
             &[],
         );
         assert!(classes.iter().any(|class| class == "category-9"));
+
+        assert_eq!(
+            post_class_list(
+                28,
+                "page",
+                "publish",
+                "standard",
+                false,
+                PostPassword::Open,
+                false,
+                &[],
+                &[]
+            ),
+            ["post-28", "page", "type-page", "status-publish", "hentry"]
+        );
     }
 }

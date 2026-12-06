@@ -5,7 +5,7 @@
 
 use crate::error::{ParamError, RestError};
 use wp_core::caps::Capabilities;
-use wp_core::post::{rfc3339_to_site_local, status_forbidden};
+use wp_core::post::{PostKind, rfc3339_to_site_local, status_forbidden_for};
 use wp_core::term::sanitize_title;
 use wp_db::{PostOrder, TermOrder};
 
@@ -31,6 +31,21 @@ const ORDERBY: &[&str] = &[
     "slug",
     "include_slugs",
     "title",
+];
+
+/// Pages append `menu_order` to the posts `orderby` enum.
+const PAGE_ORDERBY: &[&str] = &[
+    "author",
+    "date",
+    "id",
+    "include",
+    "modified",
+    "parent",
+    "relevance",
+    "slug",
+    "include_slugs",
+    "title",
+    "menu_order",
 ];
 
 const STATUSES: &[&str] = &[
@@ -73,6 +88,10 @@ pub struct CollectionQuery {
     pub any_status: bool,
     pub categories: Vec<i64>,
     pub tags: Vec<i64>,
+    pub parents: Vec<i64>,
+    pub parent_exclude: Vec<i64>,
+    /// `None` when the client omitted `menu_order`. `Some(0)` is a real filter.
+    pub menu_order: Option<i64>,
     pub sticky: Option<bool>,
     pub fields: Option<Vec<String>>,
     pub password: Option<String>,
@@ -92,6 +111,21 @@ pub fn parse_collection(
     caps: &Capabilities,
     logged_in: bool,
     site_offset_seconds: i32,
+) -> Result<CollectionQuery, RestError> {
+    parse_collection_for(query, caps, logged_in, site_offset_seconds, PostKind::Post)
+}
+
+/// [`parse_collection`] for posts or pages.
+///
+/// Pages drop `categories`, `tags`, and `sticky`, and add `menu_order`,
+/// `parent`, and `parent_exclude`. `orderby=menu_order` is pages-only.
+/// Registration order matches `WP_REST_Posts_Controller::get_collection_params`.
+pub fn parse_collection_for(
+    query: &str,
+    caps: &Capabilities,
+    logged_in: bool,
+    site_offset_seconds: i32,
+    kind: PostKind,
 ) -> Result<CollectionQuery, RestError> {
     let pairs = query_pairs(query);
     let mut errors = Vec::new();
@@ -135,12 +169,23 @@ pub fn parse_collection(
     let before = optional_datetime(&pairs, "before", site_offset_seconds, &mut errors);
     let exclude = optional_id_list(&pairs, "exclude", &mut errors);
     let include = optional_id_list(&pairs, "include", &mut errors);
+    // `menu_order` is registered after `include` and only for pages.
+    let menu_order = if kind.supports_page_attributes() {
+        optional_integer(&pairs, "menu_order", &mut errors)
+    } else {
+        None
+    };
     let offset = optional_integer(&pairs, "offset", &mut errors);
 
     let order = optional_enum(&pairs, "order", &["asc", "desc"], &mut errors);
     let order_desc = order.as_deref() != Some("asc");
 
-    let orderby_name = optional_enum(&pairs, "orderby", ORDERBY, &mut errors);
+    let orderby_values = if kind.supports_page_attributes() {
+        PAGE_ORDERBY
+    } else {
+        ORDERBY
+    };
+    let orderby_name = optional_enum(&pairs, "orderby", orderby_values, &mut errors);
     let orderby = match orderby_name.as_deref() {
         Some("id") => PostOrder::Id,
         Some("include") => PostOrder::Include,
@@ -151,8 +196,18 @@ pub fn parse_collection(
         Some("author") => PostOrder::Author,
         Some("parent") => PostOrder::Parent,
         Some("relevance") => PostOrder::Relevance,
+        Some("menu_order") => PostOrder::MenuOrder,
         Some("date") | None => PostOrder::Date,
         _ => PostOrder::Date,
+    };
+
+    let (parents, parent_exclude) = if kind.hierarchical() {
+        (
+            optional_id_list(&pairs, "parent", &mut errors),
+            optional_id_list(&pairs, "parent_exclude", &mut errors),
+        )
+    } else {
+        (Vec::new(), Vec::new())
     };
 
     let slugs = optional_list(&pairs, "slug");
@@ -165,24 +220,39 @@ pub fn parse_collection(
             listed
         }
     };
-    let categories = optional_id_list(&pairs, "categories", &mut errors);
-    let tags = optional_id_list(&pairs, "tags", &mut errors);
-    let sticky = match last(&pairs, "sticky") {
-        Some(value) => match parse_bool(value) {
-            Some(sticky) => Some(sticky),
-            None => {
-                errors.push(type_error("sticky", "boolean"));
-                None
-            }
-        },
-        None => None,
+    let categories = if kind.supports_taxonomies() {
+        optional_id_list(&pairs, "categories", &mut errors)
+    } else {
+        Vec::new()
+    };
+    let tags = if kind.supports_taxonomies() {
+        optional_id_list(&pairs, "tags", &mut errors)
+    } else {
+        Vec::new()
+    };
+    let sticky = if kind.supports_sticky() {
+        match last(&pairs, "sticky") {
+            Some(value) => match parse_bool(value) {
+                Some(sticky) => Some(sticky),
+                None => {
+                    errors.push(type_error("sticky", "boolean"));
+                    None
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
     };
 
     if !errors.is_empty() {
         return Err(RestError::invalid_params(errors));
     }
 
-    if statuses.iter().any(|status| status_forbidden(status, caps)) {
+    if statuses
+        .iter()
+        .any(|status| status_forbidden_for(status, caps, kind))
+    {
         let code = if logged_in { 403 } else { 401 };
         return Err(RestError::invalid_params(vec![ParamError {
             name: "status".to_string(),
@@ -215,6 +285,9 @@ pub fn parse_collection(
         any_status,
         categories,
         tags,
+        parents,
+        parent_exclude,
+        menu_order,
         sticky,
         fields,
         password,
@@ -379,11 +452,8 @@ pub fn parse_term_collection(
 }
 
 /// Collection URL with `page` replaced or appended. `rest_route` is not copied.
-pub fn page_url(home: &str, pairs: &[(String, String)], page: i64) -> String {
-    collection_page_url(home, "posts", pairs, page)
-}
-
-/// Same as [`page_url`] for a `wp/v2` collection base (`posts`, `categories`, `tags`).
+///
+/// `rest_base` is the `wp/v2` collection (`posts`, `pages`, `categories`, `tags`).
 pub fn collection_page_url(
     home: &str,
     rest_base: &str,
@@ -842,12 +912,12 @@ mod tests {
     fn pagination_link_keeps_query_order_and_sets_page() {
         let pairs = query_pairs("orderby=title&order=asc");
         assert_eq!(
-            page_url("http://wp.test", &pairs, 2),
+            collection_page_url("http://wp.test", "posts", &pairs, 2),
             "http://wp.test/wp-json/wp/v2/posts?orderby=title&order=asc&page=2"
         );
         let paged = query_pairs("per_page=5&page=2");
         assert_eq!(
-            page_url("http://wp.test/", &paged, 1),
+            collection_page_url("http://wp.test/", "posts", &paged, 1),
             "http://wp.test/wp-json/wp/v2/posts?per_page=5&page=1"
         );
     }
@@ -968,5 +1038,88 @@ mod tests {
         let query = parse_collection("status=any", &editor, true, 0).unwrap();
         assert!(query.any_status);
         assert_eq!(query.statuses, ["any"]);
+    }
+
+    fn page_query(query: &str) -> CollectionQuery {
+        parse_collection_for(query, &anonymous(), false, 0, PostKind::Page).unwrap()
+    }
+
+    fn page_body(query: &str) -> serde_json::Value {
+        parse_collection_for(query, &anonymous(), false, 0, PostKind::Page)
+            .expect_err("invalid")
+            .body()
+    }
+
+    #[test]
+    fn pages_take_parent_menu_order_and_not_post_taxonomies() {
+        let query = page_query(
+            "parent=26,0&parent_exclude=28&menu_order=0&orderby=menu_order&order=asc&categories=2&tags=5&sticky=true",
+        );
+        assert_eq!(query.parents, [26, 0]);
+        assert_eq!(query.parent_exclude, [28]);
+        assert_eq!(query.menu_order, Some(0));
+        assert_eq!(query.orderby, PostOrder::MenuOrder);
+        assert!(!query.order_desc);
+        assert!(query.categories.is_empty());
+        assert!(query.tags.is_empty());
+        assert!(query.sticky.is_none());
+
+        let posts = parse_collection(
+            "orderby=menu_order&parent=1&menu_order=2&categories=2&sticky=false",
+            &anonymous(),
+            false,
+            0,
+        );
+        assert!(posts.is_err(), "posts reject orderby=menu_order");
+        let message = posts.expect_err("invalid").body();
+        assert!(
+            !message["data"]["params"]["orderby"]
+                .as_str()
+                .unwrap()
+                .contains("menu_order")
+        );
+
+        let ignored = parse_collection(
+            "parent=no&menu_order=no&sticky=false",
+            &anonymous(),
+            false,
+            0,
+        )
+        .unwrap();
+        assert!(ignored.parents.is_empty());
+        assert!(ignored.menu_order.is_none());
+        assert_eq!(ignored.sticky, Some(false));
+    }
+
+    #[test]
+    fn page_parameter_errors_follow_registration_order() {
+        let error = page_body("parent=no&orderby=menu&menu_order=no");
+        assert_eq!(
+            error["message"],
+            "Invalid parameter(s): menu_order, orderby, parent"
+        );
+        assert!(
+            error["data"]["params"]["orderby"]
+                .as_str()
+                .unwrap()
+                .contains("menu_order")
+        );
+        assert_eq!(
+            page_body("parent_exclude=x")["data"]["params"]["parent_exclude"],
+            "parent_exclude[0] is not of type integer."
+        );
+
+        let editor = Capabilities::from_stored(br#"a:1:{s:10:"edit_pages";b:1;}"#, b"a:0:{}");
+        let drafts =
+            parse_collection_for("status=draft", &editor, true, 0, PostKind::Page).unwrap();
+        assert_eq!(drafts.statuses, ["draft"]);
+        let posts_only = Capabilities::from_stored(br#"a:1:{s:10:"edit_posts";b:1;}"#, b"a:0:{}");
+        let forbidden = parse_collection_for("status=draft", &posts_only, true, 0, PostKind::Page)
+            .expect_err("pages need edit_pages")
+            .body();
+        assert_eq!(
+            forbidden["data"]["details"]["status"]["code"],
+            "rest_forbidden_status"
+        );
     }
 }
