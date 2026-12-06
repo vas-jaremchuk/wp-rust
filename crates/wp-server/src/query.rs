@@ -7,7 +7,8 @@ use crate::error::{ParamError, RestError};
 use wp_core::caps::Capabilities;
 use wp_core::post::{PostKind, rfc3339_to_site_local, status_forbidden_for};
 use wp_core::term::sanitize_title;
-use wp_db::{PostOrder, TermOrder};
+use wp_core::user::REST_POST_TYPES;
+use wp_db::{PostOrder, TermOrder, UserOrder};
 
 const TERM_ORDERBY: &[&str] = &[
     "id",
@@ -449,6 +450,223 @@ pub fn parse_term_collection(
         fields: field_list(&pairs),
         pairs,
     })
+}
+
+const USER_ORDERBY: &[&str] = &[
+    "id",
+    "include",
+    "name",
+    "registered_date",
+    "slug",
+    "include_slugs",
+    "email",
+    "url",
+];
+
+const USER_SEARCH_COLUMNS: &[&str] = &["email", "name", "id", "username", "slug"];
+
+/// What `has_published_posts` asked for, before the `list_users` default is applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PublishedPosts {
+    /// Omitted, or a value PHP `empty()` treats as empty (`false`, `0`, `""`).
+    Default,
+    /// `true` or `1`: every core `show_in_rest` post type.
+    All,
+    Types(Vec<String>),
+}
+
+/// Validated `GET /wp/v2/users` parameters.
+///
+/// Registration order matches `WP_REST_Users_Controller::get_collection_params`
+/// after the shared collection params (`context`, `page`, `per_page`, `search`).
+#[derive(Debug, Clone)]
+pub struct UserCollectionQuery {
+    pub context: Context,
+    pub page: i64,
+    pub per_page: i64,
+    pub search: String,
+    /// `None` when the client did not send `search_columns` or sent an empty list.
+    pub search_columns: Option<Vec<String>>,
+    pub exclude: Vec<i64>,
+    pub include: Vec<i64>,
+    /// `Some(0)` is a real value. PHP `empty(0)` makes the users controller ignore it.
+    pub offset: Option<i64>,
+    pub order_desc: bool,
+    pub orderby: UserOrder,
+    pub slugs: Vec<String>,
+    pub roles: Vec<String>,
+    pub capabilities: Vec<String>,
+    pub who_authors: bool,
+    pub published: PublishedPosts,
+    pub fields: Option<Vec<String>>,
+    pub pairs: Vec<(String, String)>,
+}
+
+pub fn parse_user_collection(query: &str) -> Result<UserCollectionQuery, RestError> {
+    let pairs = query_pairs(query);
+    let mut errors = Vec::new();
+
+    let context = optional_enum(&pairs, "context", &["view", "embed", "edit"], &mut errors)
+        .map(|value| match value.as_str() {
+            "embed" => Context::Embed,
+            "edit" => Context::Edit,
+            _ => Context::View,
+        })
+        .unwrap_or(Context::View);
+
+    let page = match optional_integer(&pairs, "page", &mut errors) {
+        Some(value) => {
+            if value < 1 {
+                errors.push(minimum_error("page", 1));
+                1
+            } else {
+                value
+            }
+        }
+        None => 1,
+    };
+
+    let per_page = match optional_integer(&pairs, "per_page", &mut errors) {
+        Some(value) => {
+            if !(1..=100).contains(&value) {
+                errors.push(between_error("per_page", 1, 100));
+                10
+            } else {
+                value
+            }
+        }
+        None => 10,
+    };
+
+    let search = last(&pairs, "search").unwrap_or("").to_string();
+    let exclude = optional_id_list(&pairs, "exclude", &mut errors);
+    let include = optional_id_list(&pairs, "include", &mut errors);
+    let offset = optional_integer(&pairs, "offset", &mut errors);
+    let order = optional_enum(&pairs, "order", &["asc", "desc"], &mut errors);
+    let order_desc = order.as_deref() == Some("desc");
+    let orderby_name = optional_enum(&pairs, "orderby", USER_ORDERBY, &mut errors);
+    let orderby = match orderby_name.as_deref() {
+        Some("id") => UserOrder::Id,
+        Some("include") => UserOrder::Include,
+        Some("registered_date") => UserOrder::Registered,
+        Some("slug") => UserOrder::Slug,
+        Some("include_slugs") => UserOrder::IncludeSlugs,
+        Some("email") => UserOrder::Email,
+        Some("url") => UserOrder::Url,
+        Some("name") | None => UserOrder::Name,
+        _ => UserOrder::Name,
+    };
+    let slugs = optional_list(&pairs, "slug");
+    let roles = optional_list(&pairs, "roles");
+    let capabilities = optional_list(&pairs, "capabilities");
+    let who = optional_enum(&pairs, "who", &["authors"], &mut errors);
+    let who_authors = who.as_deref() == Some("authors");
+    let published = parse_published_param(&pairs, &mut errors);
+    let search_columns = parse_search_columns(&pairs, &mut errors);
+
+    if !errors.is_empty() {
+        return Err(RestError::invalid_params(errors));
+    }
+
+    Ok(UserCollectionQuery {
+        context,
+        page,
+        per_page,
+        search,
+        search_columns,
+        exclude,
+        include,
+        offset,
+        order_desc,
+        orderby,
+        slugs,
+        roles,
+        capabilities,
+        who_authors,
+        published,
+        fields: field_list(&pairs),
+        pairs,
+    })
+}
+
+fn parse_published_param(
+    pairs: &[(String, String)],
+    errors: &mut Vec<ParamError>,
+) -> PublishedPosts {
+    let mut types = Vec::new();
+    if let Some(value) = last(pairs, "has_published_posts") {
+        if value.is_empty() {
+            return PublishedPosts::Default;
+        }
+        if is_rest_boolean(value) {
+            return if is_rest_true(value) {
+                PublishedPosts::All
+            } else {
+                PublishedPosts::Default
+            };
+        }
+        types.extend(split_list(value));
+    }
+    let bracket = "has_published_posts[]";
+    for (key, value) in pairs {
+        if key == bracket && !value.is_empty() {
+            types.push(value.clone());
+        }
+    }
+    if types.is_empty() {
+        return PublishedPosts::Default;
+    }
+    for (index, kind) in types.iter().enumerate() {
+        if !REST_POST_TYPES.contains(&kind.as_str()) {
+            errors.push(ParamError {
+                name: "has_published_posts".to_string(),
+                code: "rest_not_in_enum",
+                message: format!(
+                    "has_published_posts[{index}] is not one of {}.",
+                    REST_POST_TYPES.join(", ")
+                ),
+                data: serde_json::Value::Null,
+            });
+            return PublishedPosts::Default;
+        }
+    }
+    PublishedPosts::Types(types)
+}
+
+fn parse_search_columns(
+    pairs: &[(String, String)],
+    errors: &mut Vec<ParamError>,
+) -> Option<Vec<String>> {
+    let columns = optional_list(pairs, "search_columns");
+    if columns.is_empty() {
+        return None;
+    }
+    for (index, column) in columns.iter().enumerate() {
+        if !USER_SEARCH_COLUMNS.contains(&column.as_str()) {
+            errors.push(ParamError {
+                name: "search_columns".to_string(),
+                code: "rest_not_in_enum",
+                message: format!(
+                    "search_columns[{index}] is not one of {}.",
+                    USER_SEARCH_COLUMNS.join(", ")
+                ),
+                data: serde_json::Value::Null,
+            });
+            return None;
+        }
+    }
+    Some(columns)
+}
+
+fn is_rest_boolean(value: &str) -> bool {
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "true" | "false" | "1" | "0"
+    )
+}
+
+fn is_rest_true(value: &str) -> bool {
+    matches!(value.to_ascii_lowercase().as_str(), "true" | "1")
 }
 
 /// Collection URL with `page` replaced or appended. `rest_route` is not copied.
@@ -1121,5 +1339,43 @@ mod tests {
             forbidden["data"]["details"]["status"]["code"],
             "rest_forbidden_status"
         );
+    }
+
+    #[test]
+    fn user_collection_defaults_to_name_ascending() {
+        let query = parse_user_collection("").unwrap();
+        assert_eq!(query.page, 1);
+        assert_eq!(query.per_page, 10);
+        assert!(!query.order_desc);
+        assert_eq!(query.orderby, UserOrder::Name);
+        assert_eq!(query.context, Context::View);
+        assert_eq!(query.published, PublishedPosts::Default);
+        assert!(!query.who_authors);
+        assert!(query.search_columns.is_none());
+
+        let filtered = parse_user_collection(
+            "orderby=include&order=desc&include=3,1&slug=editor&has_published_posts=page,post&search_columns=name",
+        )
+        .unwrap();
+        assert!(filtered.order_desc);
+        assert_eq!(filtered.orderby, UserOrder::Include);
+        assert_eq!(filtered.include, vec![3, 1]);
+        assert_eq!(filtered.slugs, ["editor"]);
+        assert_eq!(
+            filtered.published,
+            PublishedPosts::Types(vec!["page".into(), "post".into()])
+        );
+        assert_eq!(
+            filtered.search_columns.as_deref(),
+            Some(["name".to_string()].as_slice())
+        );
+
+        let all = parse_user_collection("has_published_posts=true").unwrap();
+        assert_eq!(all.published, PublishedPosts::All);
+        let off = parse_user_collection("has_published_posts=0").unwrap();
+        assert_eq!(off.published, PublishedPosts::Default);
+
+        let bad = parse_user_collection("orderby=title&page=0").expect_err("invalid");
+        assert_eq!(bad.body()["message"], "Invalid parameter(s): page, orderby");
     }
 }
