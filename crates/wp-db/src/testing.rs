@@ -4,6 +4,12 @@
 //! parallel test binaries do not drop each other's rows. The database named by
 //! `WP_TEST_DATABASE_URL` is reused: the `wp` account in CI can write that
 //! database and cannot `CREATE DATABASE`.
+//!
+//! `#[tokio::test]` gives every test its own runtime. A pool or lock connection
+//! created on that runtime dies when the test returns, and a later test in the
+//! same process then fails its next query. The lock session lives on a runtime
+//! that lasts for the process. Each `fixture` call opens a pool on the caller's
+//! runtime.
 
 use crate::Db;
 use crate::config::TablePrefix;
@@ -13,6 +19,7 @@ use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlSslMode}
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::OnceLock;
 use tokio::sync::{Mutex, OnceCell};
 
 const LOCK_NAME: &str = "wp_rust_fixture";
@@ -35,10 +42,20 @@ static STATE: OnceCell<FixtureState> = OnceCell::const_new();
 
 struct FixtureState {
     options: MySqlConnectOptions,
-    pool: MySqlPool,
     prefixes: Mutex<BTreeSet<String>>,
-    /// Holds `GET_LOCK` until this process exits.
-    _lock: Mutex<MySqlConnection>,
+}
+
+/// Runtime that outlives every `#[tokio::test]` in this process.
+fn fixture_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .thread_name("wp-fixture")
+            .build()
+            .unwrap_or_else(|err| panic!("fixture runtime failed: {err}"))
+    })
 }
 
 /// `Some` when `WP_TEST_DATABASE_URL` is set. Prints a note and returns `None`
@@ -60,7 +77,10 @@ pub async fn fixture(prefix: &str) -> Option<Db> {
         .ensure_prefix(&prefix)
         .await
         .unwrap_or_else(|err| panic!("loading the WordPress fixture failed: {err}"));
-    Some(Db::from_parts(state.pool.clone(), prefix))
+    let pool = MySqlPool::connect_with(state.options.clone())
+        .await
+        .unwrap_or_else(|err| panic!("connecting to WP_TEST_DATABASE_URL failed: {err}"));
+    Some(Db::from_parts(pool, prefix))
 }
 
 async fn fixture_state(url: &str) -> Result<&FixtureState, Error> {
@@ -79,15 +99,41 @@ async fn connect_state(url: &str) -> Result<FixtureState, Error> {
         ));
     }
     options = options.charset("utf8mb4").ssl_mode(MySqlSslMode::Disabled);
-    let mut lock_conn = MySqlConnection::connect_with(&options).await?;
-    acquire_lock(&mut lock_conn).await?;
-    let pool = MySqlPool::connect_with(options.clone()).await?;
+    hold_lock_for_process(options.clone()).await?;
     Ok(FixtureState {
         options,
-        pool,
         prefixes: Mutex::new(BTreeSet::new()),
-        _lock: Mutex::new(lock_conn),
     })
+}
+
+/// `GET_LOCK` is released when its connection closes. That session stays on
+/// [`fixture_runtime`], so the test that opened it can return without handing
+/// the database to another process.
+async fn hold_lock_for_process(options: MySqlConnectOptions) -> Result<(), Error> {
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let lock_task = fixture_runtime().spawn(async move {
+        let connected = async {
+            let mut conn = MySqlConnection::connect_with(&options).await?;
+            acquire_lock(&mut conn).await?;
+            Ok::<MySqlConnection, Error>(conn)
+        }
+        .await;
+        match connected {
+            Ok(conn) => {
+                let _ = ready_tx.send(Ok(()));
+                let _session = conn;
+                std::future::pending::<()>().await;
+            }
+            Err(err) => {
+                let _ = ready_tx.send(Err(err.to_string()));
+            }
+        }
+    });
+    let acquired = ready_rx.await.map_err(|_| {
+        Error::Message("fixture lock task ended before the lock was acquired".into())
+    })?;
+    drop(lock_task);
+    acquired.map_err(Error::Message)
 }
 
 async fn acquire_lock(conn: &mut MySqlConnection) -> Result<(), Error> {
