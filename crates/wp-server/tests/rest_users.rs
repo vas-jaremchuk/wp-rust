@@ -83,7 +83,13 @@ async fn parameter_errors_match_wordpress_bodies() {
     assert_eq!(missing.2["message"], "Invalid user ID.");
     assert!(!missing.1.contains_key("allow"));
 
-    let unrouted = call(&app, "/wp-json/wp/v2/users/me", None).await;
+    let me = call(&app, "/wp-json/wp/v2/users/me", None).await;
+    assert_eq!(me.0, 401);
+    assert_eq!(me.2["code"], "rest_not_logged_in");
+    assert_eq!(me.2["message"], "You are not currently logged in.");
+    assert_eq!(me.1.get("allow").map(String::as_str), Some("GET"));
+
+    let unrouted = call(&app, "/wp-json/wp/v2/users/nope", None).await;
     assert_eq!(unrouted.0, 404);
     assert_eq!(unrouted.2["code"], "rest_no_route");
 }

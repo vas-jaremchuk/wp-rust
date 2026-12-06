@@ -64,6 +64,101 @@ pub fn author_link(args: AuthorLink<'_>) -> String {
     format!("{home}/{}", path.trim_start_matches('/'))
 }
 
+/// WordPress `is_email`, without the `is_email` filter.
+///
+/// The minimum length is 6 bytes. `@` must sit after the first byte. The local
+/// part allows the WordPress character set. The domain must contain a dot, and
+/// each label is ASCII letters, digits, and hyphens with no leading or
+/// trailing hyphen.
+#[must_use]
+pub fn is_email(email: &str) -> bool {
+    let bytes = email.as_bytes();
+    if bytes.len() < 6 {
+        return false;
+    }
+    let Some(at) = bytes.iter().skip(1).position(|byte| *byte == b'@') else {
+        return false;
+    };
+    let at = at + 1;
+    let local = &bytes[..at];
+    let domain = &bytes[at + 1..];
+    if local.is_empty() || !local.iter().copied().all(is_local_byte) {
+        return false;
+    }
+    if domain.is_empty() || domain.windows(2).any(|pair| pair == b"..") {
+        return false;
+    }
+    if trim_changed(domain, |byte| is_php_trim(byte) || byte == b'.') {
+        return false;
+    }
+    let mut labels = domain.split(|byte| *byte == b'.');
+    let Some(first) = labels.next() else {
+        return false;
+    };
+    let Some(second) = labels.next() else {
+        return false;
+    };
+    std::iter::once(first)
+        .chain(std::iter::once(second))
+        .chain(labels)
+        .all(is_domain_label)
+}
+
+fn is_local_byte(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'a'..=b'z'
+            | b'A'..=b'Z'
+            | b'0'..=b'9'
+            | b'!'
+            | b'#'
+            | b'$'
+            | b'%'
+            | b'&'
+            | b'\''
+            | b'*'
+            | b'+'
+            | b'/'
+            | b'='
+            | b'?'
+            | b'^'
+            | b'_'
+            | b'`'
+            | b'{'
+            | b'|'
+            | b'}'
+            | b'~'
+            | b'.'
+            | b'-'
+    )
+}
+
+fn is_domain_label(label: &[u8]) -> bool {
+    if label.is_empty() || trim_changed(label, |byte| is_php_trim(byte) || byte == b'-') {
+        return false;
+    }
+    label
+        .iter()
+        .copied()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn is_php_trim(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x00)
+}
+
+fn trim_changed(bytes: &[u8], mask: impl Fn(u8) -> bool) -> bool {
+    let start = bytes
+        .iter()
+        .position(|byte| !mask(*byte))
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|byte| !mask(*byte))
+        .map_or(start, |index| index + 1);
+    start != 0 || end != bytes.len()
+}
+
 /// SHA-256 hex of `strtolower(trim(email))`, the Gravatar id WordPress 6.8 uses.
 #[must_use]
 pub fn gravatar_hash(email: &str) -> String {
@@ -230,5 +325,18 @@ mod tests {
         assert!(!show_avatars(Some("0")));
         assert!(!show_avatars(None));
         assert!(show_avatars(Some("false")));
+    }
+
+    #[test]
+    fn is_email_matches_wordpress_checks() {
+        assert!(is_email("editor@wp.test"));
+        assert!(is_email("a@b.co"));
+        assert!(!is_email("a@b.c"));
+        assert!(!is_email("not-an-email"));
+        assert!(!is_email("@wp.test"));
+        assert!(!is_email("editor@wp"));
+        assert!(!is_email("editor@wp..test"));
+        assert!(!is_email("editor@.wp.test"));
+        assert!(!is_email("editor@wp.test."));
     }
 }

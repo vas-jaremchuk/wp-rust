@@ -21,16 +21,149 @@ pub struct DbUser {
     pub application_passwords: String,
 }
 
+/// Fields `context=edit` adds on top of the public user view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserProfile {
+    pub login: String,
+    pub email: String,
+    pub registered: String,
+    pub first_name: String,
+    pub last_name: String,
+    pub nickname: String,
+    /// Raw `locale` meta. Empty means the site locale.
+    pub locale: String,
+    /// Raw `{prefix}capabilities` meta.
+    pub capabilities: String,
+}
+
 impl Db {
-    /// Looks up `user_login` first, then `user_email`, matching WordPress.
+    /// Looks up `user_login`. Email is a separate call: WordPress only tries it
+    /// when [`wp_core::user::is_email`] is true.
     pub async fn user_by_login(&self, login: &str) -> Result<Option<DbUser>, Error> {
         if login.is_empty() {
             return Ok(None);
         }
-        if let Some(user) = self.user_where("user_login", login).await? {
-            return Ok(Some(user));
+        self.user_where("user_login", login).await
+    }
+
+    /// Looks up `user_email`.
+    pub async fn user_by_email(&self, email: &str) -> Result<Option<DbUser>, Error> {
+        if email.is_empty() {
+            return Ok(None);
         }
-        self.user_where("user_email", login).await
+        self.user_where("user_email", email).await
+    }
+
+    /// First `meta_value` for `meta_key`, or [`None`] when the row is missing.
+    pub async fn user_meta(&self, user_id: i64, key: &str) -> Result<Option<String>, Error> {
+        if user_id <= 0 || key.is_empty() {
+            return Ok(None);
+        }
+        let usermeta = self.table_name("usermeta");
+        let sql = format!(
+            "SELECT meta_value FROM {usermeta} WHERE user_id = ? AND meta_key = ? ORDER BY umeta_id ASC LIMIT 1"
+        );
+        let value: Option<String> = sqlx::query_scalar(&sql)
+            .bind(user_id)
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(value)
+    }
+
+    /// Writes `meta_value`. Updates every existing row for the key, or inserts one.
+    pub async fn set_user_meta(&self, user_id: i64, key: &str, value: &str) -> Result<(), Error> {
+        let usermeta = self.table_name("usermeta");
+        let update =
+            format!("UPDATE {usermeta} SET meta_value = ? WHERE user_id = ? AND meta_key = ?");
+        let result = sqlx::query(&update)
+            .bind(value)
+            .bind(user_id)
+            .bind(key)
+            .execute(&self.pool)
+            .await?;
+        if result.rows_affected() > 0 {
+            return Ok(());
+        }
+        let insert =
+            format!("INSERT INTO {usermeta} (user_id, meta_key, meta_value) VALUES (?, ?, ?)");
+        sqlx::query(&insert)
+            .bind(user_id)
+            .bind(key)
+            .bind(value)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Login, email, registration, and the name meta used by `context=edit`.
+    pub async fn user_profile(&self, id: i64) -> Result<Option<UserProfile>, Error> {
+        if id <= 0 {
+            return Ok(None);
+        }
+        let users = self.table_name("users");
+        let sql = format!(
+            "SELECT user_login AS login, user_email AS email, \
+             CAST(user_registered AS CHAR) AS registered \
+             FROM {users} WHERE ID = ? LIMIT 1"
+        );
+        let Some(row) = sqlx::query(&sql)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let capabilities_key = format!("{}capabilities", self.prefix());
+        let meta = self
+            .profile_meta(
+                id,
+                &[
+                    "first_name",
+                    "last_name",
+                    "nickname",
+                    "locale",
+                    capabilities_key.as_str(),
+                ],
+            )
+            .await?;
+        Ok(Some(UserProfile {
+            login: row.try_get("login")?,
+            email: row.try_get("email")?,
+            registered: row.try_get("registered")?,
+            first_name: meta_text(meta.get("first_name").map(String::as_str).unwrap_or("")),
+            last_name: meta_text(meta.get("last_name").map(String::as_str).unwrap_or("")),
+            nickname: meta_text(meta.get("nickname").map(String::as_str).unwrap_or("")),
+            locale: meta_text(meta.get("locale").map(String::as_str).unwrap_or("")),
+            capabilities: meta.get(&capabilities_key).cloned().unwrap_or_default(),
+        }))
+    }
+
+    async fn profile_meta(
+        &self,
+        user_id: i64,
+        keys: &[&str],
+    ) -> Result<std::collections::BTreeMap<String, String>, Error> {
+        if keys.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let usermeta = self.table_name("usermeta");
+        let marks = placeholders(keys.len());
+        let sql = format!(
+            "SELECT meta_key, meta_value FROM {usermeta} WHERE user_id = ? AND meta_key IN ({marks}) ORDER BY umeta_id ASC"
+        );
+        let mut query = sqlx::query(&sql).bind(user_id);
+        for key in keys {
+            query = query.bind(*key);
+        }
+        let rows = query.fetch_all(&self.pool).await?;
+        let mut meta = std::collections::BTreeMap::new();
+        for row in rows {
+            let key: String = row.try_get("meta_key")?;
+            let value: String = row.try_get("meta_value")?;
+            meta.entry(key).or_insert(value);
+        }
+        Ok(meta)
     }
 
     async fn user_where(&self, column: &str, value: &str) -> Result<Option<DbUser>, Error> {

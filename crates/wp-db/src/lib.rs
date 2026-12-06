@@ -17,7 +17,9 @@ pub use posts::{
     TermRecord,
 };
 pub use terms::{TermList, TermListQuery, TermOrder, TermParents, TermRow};
-pub use users::{DbUser, PublicUser, UserList, UserListQuery, UserOrder, UserSearchColumn};
+pub use users::{
+    DbUser, PublicUser, UserList, UserListQuery, UserOrder, UserProfile, UserSearchColumn,
+};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

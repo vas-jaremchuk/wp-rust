@@ -53,3 +53,13 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-06, issue 8.** `context=edit` is refused when the caller cannot `list_users` (collection) or `edit_user` (item). When the caller is allowed, the body is still the view shape: no `username`, `email`, `roles`, `capabilities`, `first_name`, `last_name`, `nickname`, `registered_date`, or `extra_capabilities`. `GET /wp/v2/users/me` is a later issue. Confirm those edit-context fields wait for it.
 
 - **2026-12-06, issue 8.** `capabilities` is rejected for callers who cannot `list_users`. For a caller who can, the parameter is ignored: `capability__in` maps each capability through the role definitions, which this route does not do yet. Confirm that can wait.
+
+- **2026-12-06, issue 9.** Issue 5 asked whether authenticated reads should leave `last_used` and `last_ip` unchanged. This issue writes them, at most once per 86400 seconds, matching `WP_Application_Passwords::record_application_password_usage`. A missing peer address stores `last_ip` as null. Confirm that write belongs on read requests.
+
+- **2026-12-06, issue 9.** `generated_slug` on `context=edit` is `sanitize_title` of the title, because the posts controller calls `get_sample_permalink( $id, $title, '' )`. A colliding slug is not suffixed with `-2` the way `wp_unique_post_slug` would. The fixture titles do not collide. Confirm suffixes can wait.
+
+- **2026-12-06, issue 9.** An unknown email in `Authorization: Basic` is `invalid_email` (` Error: Unknown email address. Check again or try your username.`), which is what `wp_authenticate_application_password` returns. The issue text names `invalid_username` and `incorrect_password`. Confirm `invalid_email` stays.
+
+- **2026-12-06, issue 9.** A malformed `Authorization: Basic` value is `incorrect_password` before `using_application_passwords` is consulted. WordPress checks `wp_is_application_passwords_available()` first and would ignore the header when the option is off. The fixture has the option on. Confirm the 401 stays.
+
+- **2026-12-06, issue 9.** The issue 8 note that `context=edit` user bodies stay in the view shape is superseded here. `context=edit` and `GET /wp/v2/users/me` now include `username`, `email`, `first_name`, `last_name`, `nickname`, `locale`, `registered_date`, `roles`, `capabilities`, and `extra_capabilities`.

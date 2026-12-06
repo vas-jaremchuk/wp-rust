@@ -1,7 +1,9 @@
 //! Capabilities stored in `{prefix}capabilities` and `{prefix}user_roles`.
 //!
-//! Effective caps are the caps of each role the user holds, then that user's
-//! own capability rows. A stored `false` removes a cap the role granted.
+//! Effective caps are the caps of each role named in the user meta, then that
+//! user's own capability rows. A stored `false` removes a cap the role granted.
+//! A role key is expanded even when its stored value is false, matching
+//! `WP_User::get_role_caps`.
 
 use crate::php::{PhpKey, PhpValue, maybe_unserialize};
 
@@ -26,10 +28,7 @@ impl Capabilities {
         let user_entries = entries(user_meta);
         let role_defs = entries(roles);
         let mut caps = Vec::new();
-        for (name, value) in &user_entries {
-            if php_bool(value) != Some(true) {
-                continue;
-            }
+        for (name, _) in &user_entries {
             if let Some(role_caps) = role_capabilities(&role_defs, name) {
                 for (cap, enabled) in role_caps {
                     insert_cap(&mut caps, cap, enabled);
@@ -44,6 +43,12 @@ impl Capabilities {
         Self { caps }
     }
 
+    /// Effective caps in `allcaps` order: role caps, then user rows.
+    #[must_use]
+    pub fn entries(&self) -> &[(String, bool)] {
+        &self.caps
+    }
+
     #[must_use]
     pub fn can(&self, cap: &str) -> bool {
         self.caps
@@ -55,6 +60,44 @@ impl Capabilities {
     #[must_use]
     pub fn allows<'a>(&self, required: impl IntoIterator<Item = &'a str>) -> bool {
         required.into_iter().all(|cap| self.can(cap))
+    }
+}
+
+/// Role names, the stored capability rows, and the effective map.
+///
+/// `roles` follows `WP_User::get_role_caps`: a key that names a role is a role
+/// even when the stored value is false. `extra` is `$user->caps` (bool rows
+/// only). `caps` is `$user->allcaps`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserGrant {
+    pub caps: Capabilities,
+    pub roles: Vec<String>,
+    pub extra: Vec<(String, bool)>,
+}
+
+impl UserGrant {
+    /// `user_meta` is `{prefix}capabilities`. `roles` is `{prefix}user_roles`.
+    #[must_use]
+    pub fn from_stored(user_meta: &[u8], roles: &[u8]) -> Self {
+        let user = maybe_unserialize(user_meta);
+        let roles_value = maybe_unserialize(roles);
+        let user_entries = entries(&user);
+        let role_defs = entries(&roles_value);
+        let mut role_names = Vec::new();
+        for (name, _) in &user_entries {
+            if role_capabilities(&role_defs, name).is_some() {
+                role_names.push(name.clone());
+            }
+        }
+        let extra = user_entries
+            .iter()
+            .filter_map(|(name, value)| php_bool(value).map(|enabled| (name.clone(), enabled)))
+            .collect();
+        Self {
+            caps: Capabilities::from_php(&user, &roles_value),
+            roles: role_names,
+            extra,
+        }
     }
 }
 
@@ -120,6 +163,17 @@ mod tests {
         assert!(caps.can("editor"));
         assert!(!caps.can("read"));
         assert!(!caps.can("delete_posts"));
+    }
+
+    #[test]
+    fn a_false_role_still_grants_that_roles_caps() {
+        let roles = br#"a:1:{s:6:"editor";a:2:{s:4:"name";s:6:"Editor";s:12:"capabilities";a:1:{s:10:"edit_posts";b:1;}}}"#;
+        let user = br#"a:1:{s:6:"editor";b:0;}"#;
+        let grant = UserGrant::from_stored(user, roles);
+        assert_eq!(grant.roles, ["editor"]);
+        assert_eq!(grant.extra, [("editor".to_string(), false)]);
+        assert!(grant.caps.can("edit_posts"));
+        assert!(!grant.caps.can("editor"));
     }
 
     #[test]

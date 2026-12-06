@@ -3,6 +3,7 @@
 //! Behaviour here must match WordPress core (see `reference/spec/`). When it does not,
 //! the WordPress source is right and this crate is wrong.
 
+pub mod app_password;
 pub mod caps;
 pub mod content;
 pub mod password;
