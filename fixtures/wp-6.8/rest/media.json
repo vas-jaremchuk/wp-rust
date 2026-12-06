@@ -1,0 +1,203 @@
+{
+    "status": 200,
+    "headers": {
+        "Allow": "GET",
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\"",
+        "X-WP-Total": "2",
+        "X-WP-TotalPages": "1"
+    },
+    "body": [
+        {
+            "id": 30,
+            "date": "2024-01-21T12:00:00",
+            "date_gmt": "2024-01-21T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/wp-content/uploads/2024/01/fixture-two.png"
+            },
+            "modified": "2024-01-21T12:00:00",
+            "modified_gmt": "2024-01-21T12:00:00",
+            "slug": "fixture-image-two",
+            "status": "inherit",
+            "type": "attachment",
+            "link": "http://wp.test/fixture-image-two/",
+            "title": {
+                "rendered": "Fixture Image Two"
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "template": "",
+            "meta": [],
+            "class_list": [
+                "post-30",
+                "attachment",
+                "type-attachment",
+                "status-inherit",
+                "hentry"
+            ],
+            "description": {
+                "rendered": "<p class=\"attachment\"><a href='http://wp.test/wp-content/uploads/2024/01/fixture-two.png'><img loading=\"lazy\" decoding=\"async\" width=\"2\" height=\"2\" src=\"http://wp.test/wp-content/uploads/2024/01/fixture-two.png\" class=\"attachment-medium size-medium\" alt=\"Blue square\" /></a></p>\n<p>Description for fixture image two.</p>\n"
+            },
+            "caption": {
+                "rendered": "<p>Caption for fixture image two.</p>\n"
+            },
+            "alt_text": "Blue square",
+            "media_type": "image",
+            "mime_type": "image/png",
+            "media_details": {
+                "width": 2,
+                "height": 2,
+                "file": "2024/01/fixture-two.png",
+                "filesize": 73,
+                "sizes": {},
+                "image_meta": {
+                    "aperture": "0",
+                    "credit": "",
+                    "camera": "",
+                    "caption": "",
+                    "created_timestamp": "0",
+                    "copyright": "",
+                    "focal_length": "0",
+                    "iso": "0",
+                    "shutter_speed": "0",
+                    "title": "",
+                    "orientation": "0",
+                    "keywords": []
+                }
+            },
+            "post": null,
+            "source_url": "http://wp.test/wp-content/uploads/2024/01/fixture-two.png",
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media/30",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/attachment"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=30"
+                    }
+                ]
+            }
+        },
+        {
+            "id": 29,
+            "date": "2024-01-20T12:00:00",
+            "date_gmt": "2024-01-20T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/wp-content/uploads/2024/01/fixture-one.png"
+            },
+            "modified": "2024-01-20T12:00:00",
+            "modified_gmt": "2024-01-20T12:00:00",
+            "slug": "fixture-image-one",
+            "status": "inherit",
+            "type": "attachment",
+            "link": "http://wp.test/post-01/fixture-image-one/",
+            "title": {
+                "rendered": "Fixture Image One"
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "template": "",
+            "meta": [],
+            "class_list": [
+                "post-29",
+                "attachment",
+                "type-attachment",
+                "status-inherit",
+                "hentry"
+            ],
+            "description": {
+                "rendered": "<p class=\"attachment\"><a href='http://wp.test/wp-content/uploads/2024/01/fixture-one.png'><img loading=\"lazy\" decoding=\"async\" width=\"1\" height=\"1\" src=\"http://wp.test/wp-content/uploads/2024/01/fixture-one.png\" class=\"attachment-medium size-medium\" alt=\"Red square\" /></a></p>\n<p>Description for fixture image one.</p>\n"
+            },
+            "caption": {
+                "rendered": "<p>Caption for fixture image one.</p>\n"
+            },
+            "alt_text": "Red square",
+            "media_type": "image",
+            "mime_type": "image/png",
+            "media_details": {
+                "width": 1,
+                "height": 1,
+                "file": "2024/01/fixture-one.png",
+                "filesize": 69,
+                "sizes": {},
+                "image_meta": {
+                    "aperture": "0",
+                    "credit": "",
+                    "camera": "",
+                    "caption": "",
+                    "created_timestamp": "0",
+                    "copyright": "",
+                    "focal_length": "0",
+                    "iso": "0",
+                    "shutter_speed": "0",
+                    "title": "",
+                    "orientation": "0",
+                    "keywords": []
+                }
+            },
+            "post": 1,
+            "source_url": "http://wp.test/wp-content/uploads/2024/01/fixture-one.png",
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media/29",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/attachment"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=29"
+                    }
+                ]
+            }
+        }
+    ]
+}

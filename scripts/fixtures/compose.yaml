@@ -1,0 +1,66 @@
+# Ephemeral WordPress 6.8 + MariaDB 11.4 used only by scripts/fixtures/record.sh.
+# No host ports: the recorder talks to the containers on this network.
+
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wp
+      MARIADB_PASSWORD: wp
+      MARIADB_ROOT_PASSWORD: root
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 15s
+
+  wordpress:
+    image: wordpress:6.8-php8.3-apache
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: wp
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_TABLE_PREFIX: wp_
+      WORDPRESS_DEBUG: "0"
+      TZ: UTC
+    volumes:
+      - wphtml:/var/www/html
+    networks:
+      default:
+        aliases:
+          - wp.test
+
+  wpcli:
+    image: wordpress:cli-php8.3
+    depends_on:
+      - wordpress
+    environment:
+      TZ: UTC
+      HTTP_HOST: wp.test
+      # wp-config-docker.php reads these at runtime. The CLI container does not
+      # inherit them from the wordpress service.
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: wp
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_TABLE_PREFIX: wp_
+      WORDPRESS_DEBUG: "0"
+    volumes:
+      - wphtml:/var/www/html
+      - ./scripts/fixtures:/fixtures:ro
+      - ./fixtures/wp-6.8:/out
+    working_dir: /var/www/html
+    user: "33:33"
+
+volumes:
+  wphtml:

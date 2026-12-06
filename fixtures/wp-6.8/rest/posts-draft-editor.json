@@ -1,0 +1,249 @@
+{
+    "status": 200,
+    "headers": {
+        "Allow": "GET, POST",
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\"",
+        "X-WP-Total": "2",
+        "X-WP-TotalPages": "1"
+    },
+    "body": [
+        {
+            "id": 25,
+            "date": "2024-02-08T12:00:00",
+            "date_gmt": "2024-02-08T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/?p=25"
+            },
+            "modified": "2024-02-08T12:00:00",
+            "modified_gmt": "2024-02-08T12:00:00",
+            "slug": "post-25",
+            "status": "draft",
+            "type": "post",
+            "link": "http://wp.test/?p=25",
+            "title": {
+                "rendered": "Post 25 draft"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 25.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 25.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                9
+            ],
+            "class_list": [
+                "post-25",
+                "post",
+                "type-post",
+                "status-draft",
+                "format-standard",
+                "hentry",
+                "category-news",
+                "tag-golden"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/25",
+                        "targetHints": {
+                            "allow": [
+                                "GET",
+                                "POST",
+                                "PUT",
+                                "PATCH",
+                                "DELETE"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=25"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/25/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=25"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=25"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=25"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 24,
+            "date": "2024-02-07T12:00:00",
+            "date_gmt": "2024-02-07T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/?p=24"
+            },
+            "modified": "2024-02-07T12:00:00",
+            "modified_gmt": "2024-02-07T12:00:00",
+            "slug": "post-24",
+            "status": "draft",
+            "type": "post",
+            "link": "http://wp.test/?p=24",
+            "title": {
+                "rendered": "Post 24 draft"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 24.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 24.</p>\n",
+                "protected": false
+            },
+            "author": 3,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                4
+            ],
+            "tags": [
+                8
+            ],
+            "class_list": [
+                "post-24",
+                "post",
+                "type-post",
+                "status-draft",
+                "format-standard",
+                "hentry",
+                "category-releases",
+                "tag-maria"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/24",
+                        "targetHints": {
+                            "allow": [
+                                "GET",
+                                "POST",
+                                "PUT",
+                                "PATCH",
+                                "DELETE"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/3"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=24"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/24/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=24"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=24"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=24"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        }
+    ]
+}
