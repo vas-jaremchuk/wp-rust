@@ -6,7 +6,19 @@
 use crate::error::{ParamError, RestError};
 use wp_core::caps::Capabilities;
 use wp_core::post::{rfc3339_to_site_local, status_forbidden};
-use wp_db::PostOrder;
+use wp_core::term::sanitize_title;
+use wp_db::{PostOrder, TermOrder};
+
+const TERM_ORDERBY: &[&str] = &[
+    "id",
+    "include",
+    "name",
+    "slug",
+    "include_slugs",
+    "term_group",
+    "description",
+    "count",
+];
 
 const ORDERBY: &[&str] = &[
     "author",
@@ -230,8 +242,154 @@ pub fn parse_item(query: &str) -> Result<ItemQuery, RestError> {
     })
 }
 
+/// Validated `GET /wp/v2/categories` or `GET /wp/v2/tags` parameters.
+///
+/// `hierarchical` is true for categories. Tags accept `offset` and ignore
+/// `parent`. Categories accept `parent` and ignore `offset`. Registration
+/// order matches `WP_REST_Terms_Controller::get_collection_params`.
+#[derive(Debug, Clone)]
+pub struct TermCollectionQuery {
+    pub context: Context,
+    pub page: i64,
+    pub per_page: i64,
+    pub search: String,
+    pub exclude: Vec<i64>,
+    pub include: Vec<i64>,
+    /// Set only when the client sent a non-empty `offset` on a tag collection.
+    pub offset: Option<i64>,
+    pub order_desc: bool,
+    pub orderby: TermOrder,
+    pub hide_empty: bool,
+    pub parent: Option<i64>,
+    /// `None` when the client did not send `post`. `Some(0)` does not filter.
+    pub post: Option<i64>,
+    pub slugs: Vec<String>,
+    pub fields: Option<Vec<String>>,
+    pub pairs: Vec<(String, String)>,
+}
+
+pub fn parse_term_collection(
+    query: &str,
+    hierarchical: bool,
+) -> Result<TermCollectionQuery, RestError> {
+    let pairs = query_pairs(query);
+    let mut errors = Vec::new();
+
+    let context = optional_enum(&pairs, "context", &["view", "embed", "edit"], &mut errors)
+        .map(|value| match value.as_str() {
+            "embed" => Context::Embed,
+            "edit" => Context::Edit,
+            _ => Context::View,
+        })
+        .unwrap_or(Context::View);
+
+    let page = match optional_integer(&pairs, "page", &mut errors) {
+        Some(value) => {
+            if value < 1 {
+                errors.push(minimum_error("page", 1));
+                1
+            } else {
+                value
+            }
+        }
+        None => 1,
+    };
+
+    let per_page = match optional_integer(&pairs, "per_page", &mut errors) {
+        Some(value) => {
+            if !(1..=100).contains(&value) {
+                errors.push(between_error("per_page", 1, 100));
+                10
+            } else {
+                value
+            }
+        }
+        None => 10,
+    };
+
+    // `sanitize_text_field` is not applied. Leading and trailing whitespace is
+    // trimmed so a padded search still matches the term name.
+    let search = last(&pairs, "search")
+        .map(php_trim)
+        .unwrap_or("")
+        .to_string();
+    let exclude = optional_id_list(&pairs, "exclude", &mut errors);
+    let include = optional_id_list(&pairs, "include", &mut errors);
+    let offset = if hierarchical {
+        None
+    } else {
+        optional_integer(&pairs, "offset", &mut errors)
+    };
+    let order = optional_enum(&pairs, "order", &["asc", "desc"], &mut errors);
+    let order_desc = order.as_deref() == Some("desc");
+    let orderby_name = optional_enum(&pairs, "orderby", TERM_ORDERBY, &mut errors);
+    let orderby = match orderby_name.as_deref() {
+        Some("id") => TermOrder::Id,
+        Some("include") => TermOrder::Include,
+        Some("slug") => TermOrder::Slug,
+        Some("include_slugs") => TermOrder::IncludeSlugs,
+        Some("term_group") => TermOrder::TermGroup,
+        Some("description") => TermOrder::Description,
+        Some("count") => TermOrder::Count,
+        Some("name") | None => TermOrder::Name,
+        _ => TermOrder::Name,
+    };
+    let hide_empty = match last(&pairs, "hide_empty") {
+        Some(value) => match parse_bool(value) {
+            Some(hide) => hide,
+            None => {
+                errors.push(type_error("hide_empty", "boolean"));
+                false
+            }
+        },
+        None => false,
+    };
+    let parent = if hierarchical {
+        optional_integer(&pairs, "parent", &mut errors)
+    } else {
+        None
+    };
+    let post = optional_integer(&pairs, "post", &mut errors);
+    let slugs = optional_list(&pairs, "slug")
+        .into_iter()
+        .map(|slug| sanitize_title(&slug))
+        .collect();
+
+    if !errors.is_empty() {
+        return Err(RestError::invalid_params(errors));
+    }
+
+    Ok(TermCollectionQuery {
+        context,
+        page,
+        per_page,
+        search,
+        exclude,
+        include,
+        offset,
+        order_desc,
+        orderby,
+        hide_empty,
+        parent,
+        post,
+        slugs,
+        fields: field_list(&pairs),
+        pairs,
+    })
+}
+
 /// Collection URL with `page` replaced or appended. `rest_route` is not copied.
 pub fn page_url(home: &str, pairs: &[(String, String)], page: i64) -> String {
+    collection_page_url(home, "posts", pairs, page)
+}
+
+/// Same as [`page_url`] for a `wp/v2` collection base (`posts`, `categories`, `tags`).
+pub fn collection_page_url(
+    home: &str,
+    rest_base: &str,
+    pairs: &[(String, String)],
+    page: i64,
+) -> String {
     let mut parts = Vec::new();
     let mut saw_page = false;
     for (key, value) in pairs {
@@ -251,10 +409,15 @@ pub fn page_url(home: &str, pairs: &[(String, String)], page: i64) -> String {
         parts.push(format!("page={page}"));
     }
     format!(
-        "{}/wp-json/wp/v2/posts?{}",
+        "{}/wp-json/wp/v2/{rest_base}?{}",
         home.trim_end_matches('/'),
         parts.join("&")
     )
+}
+
+/// PHP `trim` of a query value: space, tab, LF, VT, CR, and NUL.
+fn php_trim(value: &str) -> &str {
+    value.trim_matches(|ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{000b}' | '\0'))
 }
 
 pub fn query_pairs(query: &str) -> Vec<(String, String)> {
@@ -715,6 +878,83 @@ mod tests {
         let shifted =
             parse_collection("after=2024-01-20T00:00:00Z", &anonymous(), false, 5 * 3600).unwrap();
         assert_eq!(shifted.after.as_deref(), Some("2024-01-20 05:00:00"));
+    }
+
+    #[test]
+    fn term_defaults_are_name_ascending_and_hide_empty_false() {
+        let categories = parse_term_collection("", true).unwrap();
+        assert_eq!(categories.page, 1);
+        assert_eq!(categories.per_page, 10);
+        assert!(!categories.order_desc);
+        assert_eq!(categories.orderby, TermOrder::Name);
+        assert!(!categories.hide_empty);
+        assert!(categories.parent.is_none());
+        assert!(categories.offset.is_none());
+        assert_eq!(categories.context, Context::View);
+
+        let tags =
+            parse_term_collection("order=desc&orderby=count&hide_empty=true", false).unwrap();
+        assert!(tags.order_desc);
+        assert_eq!(tags.orderby, TermOrder::Count);
+        assert!(tags.hide_empty);
+    }
+
+    #[test]
+    fn term_parameters_follow_registration_order() {
+        let categories = parse_term_collection(
+            "slug=News&parent=0&post=1&include=4,2&exclude=1&orderby=include&search=%20guide%20",
+            true,
+        )
+        .unwrap();
+        assert_eq!(categories.search, "guide");
+        assert_eq!(categories.include, [4, 2]);
+        assert_eq!(categories.exclude, [1]);
+        assert_eq!(categories.parent, Some(0));
+        assert_eq!(categories.post, Some(1));
+        assert_eq!(categories.slugs, ["news"]);
+        assert_eq!(categories.orderby, TermOrder::Include);
+        assert!(categories.offset.is_none());
+
+        let tags = parse_term_collection("offset=15&parent=2&orderby=id", false).unwrap();
+        assert_eq!(tags.offset, Some(15));
+        assert!(tags.parent.is_none());
+        assert_eq!(tags.orderby, TermOrder::Id);
+
+        let error = term_body("per_page=0&page=no&orderby=menu", true);
+        assert_eq!(
+            error["message"],
+            "Invalid parameter(s): page, per_page, orderby"
+        );
+        assert_eq!(
+            term_body("hide_empty=maybe", true)["data"]["params"]["hide_empty"],
+            "hide_empty is not of type boolean."
+        );
+        assert_eq!(
+            term_body("parent=no", true)["data"]["params"]["parent"],
+            "parent is not of type integer."
+        );
+        assert!(
+            term_body("orderby=menu", false)["data"]["params"]["orderby"]
+                .as_str()
+                .unwrap()
+                .contains("include_slugs")
+        );
+        let tags_ignore_parent = parse_term_collection("parent=no&offset=4", false).unwrap();
+        assert!(tags_ignore_parent.parent.is_none());
+        assert_eq!(tags_ignore_parent.offset, Some(4));
+        assert_eq!(
+            term_body("offset=no", false)["data"]["params"]["offset"],
+            "offset is not of type integer."
+        );
+        let categories_ignore_offset = parse_term_collection("offset=no&parent=0", true).unwrap();
+        assert_eq!(categories_ignore_offset.parent, Some(0));
+        assert!(categories_ignore_offset.offset.is_none());
+    }
+
+    fn term_body(query: &str, hierarchical: bool) -> serde_json::Value {
+        parse_term_collection(query, hierarchical)
+            .expect_err("invalid")
+            .body()
     }
 
     #[test]

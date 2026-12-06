@@ -7,6 +7,7 @@
 mod config;
 mod error;
 mod posts;
+mod terms;
 mod users;
 
 pub use config::{Config, TablePrefix};
@@ -14,6 +15,7 @@ pub use error::Error;
 pub use posts::{
     PostList, PostListQuery, PostMeta, PostOrder, PostRow, PostTerms, RevisionInfo, TermRecord,
 };
+pub use terms::{TermList, TermListQuery, TermOrder, TermParents, TermRow};
 pub use users::DbUser;
 
 #[cfg(any(test, feature = "testing"))]
