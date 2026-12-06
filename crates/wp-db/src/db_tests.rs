@@ -184,3 +184,39 @@ async fn config_from_vars_connects_and_reads_blogname() {
         Some("wp-rust fixtures")
     );
 }
+
+/// The loader used to keep one pool on the first test runtime. Dropping that
+/// runtime made the next test's query fail with a database error.
+#[test]
+fn fixture_queries_work_after_the_loading_runtime_ends() {
+    let runtime_a = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let loaded = runtime_a.block_on(async {
+        let Some(db) = fixture("wp_").await else {
+            return false;
+        };
+        assert_eq!(
+            db.option("blogname").await.unwrap().as_deref(),
+            Some("wp-rust fixtures")
+        );
+        true
+    });
+    drop(runtime_a);
+    if !loaded {
+        return;
+    }
+
+    let runtime_b = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime_b.block_on(async {
+        let db = fixture("wp_").await.expect("fixture");
+        assert_eq!(
+            db.option("blogname").await.unwrap().as_deref(),
+            Some("wp-rust fixtures")
+        );
+    });
+}

@@ -90,8 +90,6 @@ async fn parameter_errors_match_wordpress_bodies() {
 
 #[tokio::test]
 async fn users_against_the_fixture() {
-    // One runtime owns the shared pool. Separate `tokio::test`s drop the runtime
-    // that created it and the later tests see "context was shutdown".
     let Some(app) = fixture_app().await else {
         return;
     };
