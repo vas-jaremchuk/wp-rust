@@ -1,0 +1,732 @@
+//! Query-string parsing for the posts collection and item routes.
+//!
+//! Validation messages follow `rest_validate_value_from_schema` in WordPress 6.8.
+//! Parameter order matches `WP_REST_Posts_Controller::get_collection_params`.
+
+use crate::error::{ParamError, RestError};
+use wp_core::caps::Capabilities;
+use wp_core::post::{rfc3339_to_site_local, status_forbidden};
+use wp_db::PostOrder;
+
+const ORDERBY: &[&str] = &[
+    "author",
+    "date",
+    "id",
+    "include",
+    "modified",
+    "parent",
+    "relevance",
+    "slug",
+    "include_slugs",
+    "title",
+];
+
+const STATUSES: &[&str] = &[
+    "publish",
+    "future",
+    "draft",
+    "pending",
+    "private",
+    "trash",
+    "auto-draft",
+    "inherit",
+    "any",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Context {
+    View,
+    Embed,
+    Edit,
+}
+
+/// Validated `GET /wp/v2/posts` parameters, plus the original pairs for `Link`.
+#[derive(Debug, Clone)]
+pub struct CollectionQuery {
+    pub context: Context,
+    pub page: i64,
+    pub per_page: i64,
+    pub search: String,
+    pub search_terms: Vec<String>,
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub authors: Vec<i64>,
+    pub exclude: Vec<i64>,
+    pub include: Vec<i64>,
+    pub offset: Option<i64>,
+    pub order_desc: bool,
+    pub orderby: PostOrder,
+    pub slugs: Vec<String>,
+    pub statuses: Vec<String>,
+    pub any_status: bool,
+    pub categories: Vec<i64>,
+    pub tags: Vec<i64>,
+    pub sticky: Option<bool>,
+    pub fields: Option<Vec<String>>,
+    pub password: Option<String>,
+    pub pairs: Vec<(String, String)>,
+}
+
+/// Validated `GET /wp/v2/posts/{id}` parameters.
+#[derive(Debug, Clone)]
+pub struct ItemQuery {
+    pub context: Context,
+    pub password: Option<String>,
+    pub fields: Option<Vec<String>>,
+}
+
+pub fn parse_collection(
+    query: &str,
+    caps: &Capabilities,
+    logged_in: bool,
+    site_offset_seconds: i32,
+) -> Result<CollectionQuery, RestError> {
+    let pairs = query_pairs(query);
+    let mut errors = Vec::new();
+
+    let context = optional_enum(&pairs, "context", &["view", "embed", "edit"], &mut errors)
+        .map(|value| match value.as_str() {
+            "embed" => Context::Embed,
+            "edit" => Context::Edit,
+            _ => Context::View,
+        })
+        .unwrap_or(Context::View);
+
+    let page = match optional_integer(&pairs, "page", &mut errors) {
+        Some(value) => {
+            if value < 1 {
+                errors.push(minimum_error("page", 1));
+                1
+            } else {
+                value
+            }
+        }
+        None => 1,
+    };
+
+    let per_page = match optional_integer(&pairs, "per_page", &mut errors) {
+        Some(value) => {
+            if !(1..=100).contains(&value) {
+                errors.push(between_error("per_page", 1, 100));
+                10
+            } else {
+                value
+            }
+        }
+        None => 10,
+    };
+
+    let search = last(&pairs, "search").unwrap_or("").to_string();
+    // Registration order: after, author, before (modified_* and author_exclude are unused).
+    let after = optional_datetime(&pairs, "after", site_offset_seconds, &mut errors);
+    let authors = optional_id_list(&pairs, "author", &mut errors);
+    let before = optional_datetime(&pairs, "before", site_offset_seconds, &mut errors);
+    let exclude = optional_id_list(&pairs, "exclude", &mut errors);
+    let include = optional_id_list(&pairs, "include", &mut errors);
+    let offset = optional_integer(&pairs, "offset", &mut errors);
+
+    let order = optional_enum(&pairs, "order", &["asc", "desc"], &mut errors);
+    let order_desc = order.as_deref() != Some("asc");
+
+    let orderby_name = optional_enum(&pairs, "orderby", ORDERBY, &mut errors);
+    let orderby = match orderby_name.as_deref() {
+        Some("id") => PostOrder::Id,
+        Some("include") => PostOrder::Include,
+        Some("slug") => PostOrder::Slug,
+        Some("include_slugs") => PostOrder::IncludeSlugs,
+        Some("title") => PostOrder::Title,
+        Some("modified") => PostOrder::Modified,
+        Some("author") => PostOrder::Author,
+        Some("parent") => PostOrder::Parent,
+        Some("relevance") => PostOrder::Relevance,
+        Some("date") | None => PostOrder::Date,
+        _ => PostOrder::Date,
+    };
+
+    let slugs = optional_list(&pairs, "slug");
+    let statuses = {
+        let listed = optional_list(&pairs, "status");
+        if listed.is_empty() && last(&pairs, "status").is_none() && !has_bracket(&pairs, "status") {
+            vec!["publish".to_string()]
+        } else {
+            validate_statuses(&listed, &mut errors);
+            listed
+        }
+    };
+    let categories = optional_id_list(&pairs, "categories", &mut errors);
+    let tags = optional_id_list(&pairs, "tags", &mut errors);
+    let sticky = match last(&pairs, "sticky") {
+        Some(value) => match parse_bool(value) {
+            Some(sticky) => Some(sticky),
+            None => {
+                errors.push(type_error("sticky", "boolean"));
+                None
+            }
+        },
+        None => None,
+    };
+
+    if !errors.is_empty() {
+        return Err(RestError::invalid_params(errors));
+    }
+
+    if statuses.iter().any(|status| status_forbidden(status, caps)) {
+        let code = if logged_in { 403 } else { 401 };
+        return Err(RestError::invalid_params(vec![ParamError {
+            name: "status".to_string(),
+            code: "rest_forbidden_status",
+            message: "Status is forbidden.".to_string(),
+            data: serde_json::json!({ "status": code }),
+        }]));
+    }
+
+    let any_status = statuses.iter().any(|status| status == "any");
+    let password = last(&pairs, "password").map(str::to_string);
+    let fields = field_list(&pairs);
+
+    Ok(CollectionQuery {
+        context,
+        page,
+        per_page,
+        search_terms: search.split_whitespace().map(str::to_string).collect(),
+        search,
+        after,
+        before,
+        authors,
+        exclude,
+        include,
+        offset,
+        order_desc,
+        orderby,
+        slugs,
+        statuses,
+        any_status,
+        categories,
+        tags,
+        sticky,
+        fields,
+        password,
+        pairs,
+    })
+}
+
+pub fn parse_item(query: &str) -> Result<ItemQuery, RestError> {
+    let pairs = query_pairs(query);
+    let mut errors = Vec::new();
+    let context = optional_enum(&pairs, "context", &["view", "embed", "edit"], &mut errors)
+        .map(|value| match value.as_str() {
+            "embed" => Context::Embed,
+            "edit" => Context::Edit,
+            _ => Context::View,
+        })
+        .unwrap_or(Context::View);
+    if !errors.is_empty() {
+        return Err(RestError::invalid_params(errors));
+    }
+    Ok(ItemQuery {
+        context,
+        password: last(&pairs, "password").map(str::to_string),
+        fields: field_list(&pairs),
+    })
+}
+
+/// Collection URL with `page` replaced or appended. `rest_route` is not copied.
+pub fn page_url(home: &str, pairs: &[(String, String)], page: i64) -> String {
+    let mut parts = Vec::new();
+    let mut saw_page = false;
+    for (key, value) in pairs {
+        if key == "rest_route" {
+            continue;
+        }
+        if key == "page" {
+            if !saw_page {
+                parts.push(format!("page={page}"));
+                saw_page = true;
+            }
+            continue;
+        }
+        parts.push(format!("{}={}", encode(key), encode(value)));
+    }
+    if !saw_page {
+        parts.push(format!("page={page}"));
+    }
+    format!(
+        "{}/wp-json/wp/v2/posts?{}",
+        home.trim_end_matches('/'),
+        parts.join("&")
+    )
+}
+
+pub fn query_pairs(query: &str) -> Vec<(String, String)> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (decode(key), decode(value))
+        })
+        .collect()
+}
+
+fn optional_integer(
+    pairs: &[(String, String)],
+    name: &str,
+    errors: &mut Vec<ParamError>,
+) -> Option<i64> {
+    let value = last(pairs, name)?;
+    match parse_wp_integer(value) {
+        Some(number) => Some(number),
+        None => {
+            errors.push(type_error(name, "integer"));
+            None
+        }
+    }
+}
+
+fn optional_enum(
+    pairs: &[(String, String)],
+    name: &str,
+    allowed: &[&str],
+    errors: &mut Vec<ParamError>,
+) -> Option<String> {
+    let value = last(pairs, name)?;
+    if allowed.contains(&value) {
+        Some(value.to_string())
+    } else {
+        errors.push(ParamError {
+            name: name.to_string(),
+            code: "rest_not_in_enum",
+            message: format!("{name} is not one of {}.", allowed.join(", ")),
+            data: serde_json::Value::Null,
+        });
+        None
+    }
+}
+
+fn optional_datetime(
+    pairs: &[(String, String)],
+    name: &str,
+    site_offset_seconds: i32,
+    errors: &mut Vec<ParamError>,
+) -> Option<String> {
+    let value = last(pairs, name)?;
+    match rfc3339_to_site_local(value, site_offset_seconds) {
+        Some(clock) => Some(clock),
+        None => {
+            errors.push(ParamError {
+                name: name.to_string(),
+                code: "rest_invalid_date",
+                message: "Invalid date.".to_string(),
+                data: serde_json::Value::Null,
+            });
+            None
+        }
+    }
+}
+
+fn optional_id_list(
+    pairs: &[(String, String)],
+    name: &str,
+    errors: &mut Vec<ParamError>,
+) -> Vec<i64> {
+    let values = optional_list(pairs, name);
+    if values.is_empty() {
+        return Vec::new();
+    }
+    let mut ids = Vec::with_capacity(values.len());
+    for (index, value) in values.iter().enumerate() {
+        match parse_wp_integer(value) {
+            Some(id) => ids.push(id),
+            None => {
+                errors.push(type_error(&format!("{name}[{index}]"), "integer"));
+                // The envelope key is the parameter, not the nested path.
+                if let Some(error) = errors.last_mut() {
+                    error.name = name.to_string();
+                }
+                return Vec::new();
+            }
+        }
+    }
+    ids
+}
+
+fn validate_statuses(statuses: &[String], errors: &mut Vec<ParamError>) {
+    for (index, status) in statuses.iter().enumerate() {
+        if !STATUSES.contains(&status.as_str()) {
+            errors.push(ParamError {
+                name: "status".to_string(),
+                code: "rest_not_in_enum",
+                message: format!("status[{index}] is not one of {}.", STATUSES.join(", ")),
+                data: serde_json::Value::Null,
+            });
+            return;
+        }
+    }
+}
+
+fn optional_list(pairs: &[(String, String)], name: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let bracket = format!("{name}[]");
+    for (key, value) in pairs {
+        if key == name {
+            values.extend(split_list(value));
+        } else if key == &bracket && !value.is_empty() {
+            values.push(value.clone());
+        }
+    }
+    values
+}
+
+fn has_bracket(pairs: &[(String, String)], name: &str) -> bool {
+    let bracket = format!("{name}[]");
+    pairs.iter().any(|(key, _)| key == &bracket)
+}
+
+fn field_list(pairs: &[(String, String)]) -> Option<Vec<String>> {
+    let mut fields = Vec::new();
+    if let Some(value) = last(pairs, "_fields") {
+        fields.extend(split_list(value));
+    }
+    let bracket = "_fields[]";
+    for (key, value) in pairs {
+        if key == bracket {
+            fields.extend(split_list(value));
+        }
+    }
+    let fields: Vec<String> = fields
+        .into_iter()
+        .filter(|field| !field.is_empty())
+        .collect();
+    if fields.is_empty() {
+        None
+    } else {
+        Some(fields)
+    }
+}
+
+fn split_list(value: &str) -> Vec<String> {
+    value
+        .split(|ch: char| ch.is_whitespace() || ch == ',')
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn last<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    pairs
+        .iter()
+        .rev()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+fn parse_bool(value: &str) -> Option<bool> {
+    match value.to_ascii_lowercase().as_str() {
+        "1" | "true" => Some(true),
+        "0" | "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_wp_integer(raw: &str) -> Option<i64> {
+    let negative = raw.starts_with('-');
+    let unsigned = raw
+        .strip_prefix('+')
+        .or_else(|| raw.strip_prefix('-'))
+        .unwrap_or(raw);
+    if unsigned.is_empty() {
+        return None;
+    }
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (unsigned, None),
+    };
+    if whole.is_empty() || !whole.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if let Some(fraction) = fraction {
+        if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        if fraction.bytes().any(|byte| byte != b'0') {
+            return None;
+        }
+    }
+    let value: i64 = whole.parse().ok()?;
+    if negative {
+        value.checked_neg()
+    } else {
+        Some(value)
+    }
+}
+
+fn type_error(name: &str, type_name: &str) -> ParamError {
+    ParamError {
+        name: name.to_string(),
+        code: "rest_invalid_type",
+        message: format!("{name} is not of type {type_name}."),
+        data: serde_json::json!({ "param": name }),
+    }
+}
+
+fn minimum_error(name: &str, minimum: i64) -> ParamError {
+    ParamError {
+        name: name.to_string(),
+        code: "rest_out_of_bounds",
+        message: format!("{name} must be greater than or equal to {minimum}"),
+        data: serde_json::Value::Null,
+    }
+}
+
+fn between_error(name: &str, minimum: i64, maximum: i64) -> ParamError {
+    ParamError {
+        name: name.to_string(),
+        code: "rest_out_of_bounds",
+        message: format!("{name} must be between {minimum} (inclusive) and {maximum} (inclusive)"),
+        data: serde_json::Value::Null,
+    }
+}
+
+fn encode(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn decode(value: &str) -> String {
+    let value = value.replace('+', " ");
+    let bytes = value.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16)
+        {
+            out.push(byte);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn anonymous() -> Capabilities {
+        Capabilities::anonymous()
+    }
+
+    fn body(query: &str) -> serde_json::Value {
+        parse_collection(query, &anonymous(), false, 0)
+            .expect_err("invalid")
+            .body()
+    }
+
+    #[test]
+    fn defaults_are_the_wordpress_collection_defaults() {
+        let query = parse_collection("", &anonymous(), false, 0).unwrap();
+        assert_eq!(query.page, 1);
+        assert_eq!(query.per_page, 10);
+        assert!(query.order_desc);
+        assert_eq!(query.orderby, PostOrder::Date);
+        assert_eq!(query.statuses, ["publish"]);
+        assert_eq!(query.context, Context::View);
+        assert!(query.include.is_empty());
+        assert!(query.sticky.is_none());
+    }
+
+    #[test]
+    fn page_and_per_page_bounds() {
+        let page = body("page=0");
+        assert_eq!(page["code"], "rest_invalid_param");
+        assert_eq!(page["message"], "Invalid parameter(s): page");
+        assert_eq!(page["data"]["status"], 400);
+        assert_eq!(
+            page["data"]["params"]["page"],
+            "page must be greater than or equal to 1"
+        );
+        assert_eq!(
+            page["data"]["details"]["page"]["code"],
+            "rest_out_of_bounds"
+        );
+        assert!(page["data"]["details"]["page"]["data"].is_null());
+
+        let per_page = body("per_page=101");
+        assert_eq!(
+            per_page["data"]["params"]["per_page"],
+            "per_page must be between 1 (inclusive) and 100 (inclusive)"
+        );
+        assert_eq!(
+            body("per_page=0")["data"]["params"]["per_page"],
+            "per_page must be between 1 (inclusive) and 100 (inclusive)"
+        );
+    }
+
+    #[test]
+    fn type_enum_and_date_errors() {
+        let page = body("page=abc");
+        assert_eq!(
+            page["data"]["params"]["page"],
+            "page is not of type integer."
+        );
+        assert_eq!(page["data"]["details"]["page"]["code"], "rest_invalid_type");
+        assert_eq!(page["data"]["details"]["page"]["data"]["param"], "page");
+
+        assert_eq!(
+            body("order=sideways")["data"]["params"]["order"],
+            "order is not one of asc, desc."
+        );
+        let orderby = body("orderby=menu");
+        assert!(
+            orderby["data"]["params"]["orderby"]
+                .as_str()
+                .unwrap()
+                .contains("include_slugs"),
+            "{orderby}"
+        );
+        assert_eq!(
+            body("before=yesterday")["data"]["params"]["before"],
+            "Invalid date."
+        );
+        assert_eq!(
+            body("before=yesterday")["data"]["details"]["before"]["code"],
+            "rest_invalid_date"
+        );
+        assert_eq!(
+            body("sticky=maybe")["data"]["params"]["sticky"],
+            "sticky is not of type boolean."
+        );
+        assert_eq!(
+            body("include=1,foo")["data"]["params"]["include"],
+            "include[1] is not of type integer."
+        );
+    }
+
+    #[test]
+    fn several_invalid_parameters_follow_registration_order() {
+        let error = body("per_page=0&page=no");
+        assert_eq!(error["message"], "Invalid parameter(s): page, per_page");
+    }
+
+    #[test]
+    fn anonymous_draft_status_is_forbidden() {
+        let error = body("status=draft");
+        assert_eq!(error["data"]["params"]["status"], "Status is forbidden.");
+        assert_eq!(
+            error["data"]["details"]["status"]["code"],
+            "rest_forbidden_status"
+        );
+        assert_eq!(
+            error["data"]["details"]["status"]["message"],
+            "Status is forbidden."
+        );
+        assert_eq!(error["data"]["details"]["status"]["data"]["status"], 401);
+    }
+
+    #[test]
+    fn logged_in_reader_gets_403_and_editor_may_list_drafts() {
+        let reader = Capabilities::from_stored(br#"a:1:{s:4:"read";b:1;}"#, b"a:0:{}");
+        let error = parse_collection("status=draft", &reader, true, 0)
+            .expect_err("forbidden")
+            .body();
+        assert_eq!(error["data"]["details"]["status"]["data"]["status"], 403);
+
+        let editor = Capabilities::from_stored(br#"a:1:{s:10:"edit_posts";b:1;}"#, b"a:0:{}");
+        let query = parse_collection("status=draft", &editor, true, 0).unwrap();
+        assert_eq!(query.statuses, ["draft"]);
+        assert!(!query.any_status);
+    }
+
+    #[test]
+    fn lists_dates_and_order_parse() {
+        let query = parse_collection(
+            "categories=2,3&tags=5&author=1&include=8,1&slug=post-01&orderby=title&order=asc&after=2024-01-01T00:00:00&before=2024-02-01T00:00:00Z&sticky=false&per_page=5&page=2",
+            &anonymous(),
+            false,
+            0,
+        )
+        .unwrap();
+        assert_eq!(query.categories, [2, 3]);
+        assert_eq!(query.tags, [5]);
+        assert_eq!(query.authors, [1]);
+        assert_eq!(query.include, [8, 1]);
+        assert_eq!(query.slugs, ["post-01"]);
+        assert_eq!(query.orderby, PostOrder::Title);
+        assert!(!query.order_desc);
+        assert_eq!(query.after.as_deref(), Some("2024-01-01 00:00:00"));
+        assert_eq!(query.before.as_deref(), Some("2024-02-01 00:00:00"));
+        assert_eq!(query.sticky, Some(false));
+        assert_eq!(query.page, 2);
+        assert_eq!(query.per_page, 5);
+    }
+
+    #[test]
+    fn pagination_link_keeps_query_order_and_sets_page() {
+        let pairs = query_pairs("orderby=title&order=asc");
+        assert_eq!(
+            page_url("http://wp.test", &pairs, 2),
+            "http://wp.test/wp-json/wp/v2/posts?orderby=title&order=asc&page=2"
+        );
+        let paged = query_pairs("per_page=5&page=2");
+        assert_eq!(
+            page_url("http://wp.test/", &paged, 1),
+            "http://wp.test/wp-json/wp/v2/posts?per_page=5&page=1"
+        );
+    }
+
+    #[test]
+    fn whole_number_strings_are_integers() {
+        let query = parse_collection("page=2.0&per_page=10.0", &anonymous(), false, 0).unwrap();
+        assert_eq!(query.page, 2);
+        assert_eq!(query.per_page, 10);
+        assert_eq!(
+            body("page=1.5")["data"]["params"]["page"],
+            "page is not of type integer."
+        );
+    }
+
+    #[test]
+    fn invalid_author_is_reported_before_before() {
+        let error = body("before=yesterday&author=no");
+        assert_eq!(error["message"], "Invalid parameter(s): author, before");
+    }
+
+    #[test]
+    fn zoned_before_shifts_into_the_site_offset() {
+        let query =
+            parse_collection("before=2024-01-20T05:00:00%2B05:00", &anonymous(), false, 0).unwrap();
+        assert_eq!(query.before.as_deref(), Some("2024-01-20 00:00:00"));
+
+        let shifted =
+            parse_collection("after=2024-01-20T00:00:00Z", &anonymous(), false, 5 * 3600).unwrap();
+        assert_eq!(shifted.after.as_deref(), Some("2024-01-20 05:00:00"));
+    }
+
+    #[test]
+    fn anonymous_any_status_is_forbidden_and_editor_may_ask() {
+        let error = body("status=any");
+        assert_eq!(
+            error["data"]["details"]["status"]["code"],
+            "rest_forbidden_status"
+        );
+        let editor = Capabilities::from_stored(br#"a:1:{s:10:"edit_posts";b:1;}"#, b"a:0:{}");
+        let query = parse_collection("status=any", &editor, true, 0).unwrap();
+        assert!(query.any_status);
+        assert_eq!(query.statuses, ["any"]);
+    }
+}

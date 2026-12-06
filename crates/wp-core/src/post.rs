@@ -1,0 +1,715 @@
+//! Post visibility, permalinks, and the `class_list` WordPress sends for posts.
+
+use crate::caps::Capabilities;
+use crate::php::{PhpValue, maybe_unserialize};
+use subtle::ConstantTimeEq;
+
+/// One term attached to a post, used for `class_list` and the term id lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostTerm {
+    pub id: i64,
+    pub name: String,
+    pub slug: String,
+}
+
+/// `map_meta_cap` for `edit_post` on the built-in `post` type.
+pub fn can_edit_post(user_id: i64, caps: &Capabilities, author: i64, status: &str) -> bool {
+    caps.allows(edit_caps(user_id, author, status))
+}
+
+/// `map_meta_cap` for `delete_post` on the built-in `post` type.
+pub fn can_delete_post(user_id: i64, caps: &Capabilities, author: i64, status: &str) -> bool {
+    caps.allows(delete_caps(user_id, author, status))
+}
+
+/// `WP_REST_Posts_Controller::check_read_permission` for a post with no parent.
+///
+/// Published posts are public. Anything else needs `read_post`.
+pub fn can_read_post(user_id: i64, caps: &Capabilities, author: i64, status: &str) -> bool {
+    if status == "publish" || status == "inherit" {
+        return true;
+    }
+    caps.allows(read_caps(user_id, author, status))
+}
+
+/// `create_posts` for the `post` type is `edit_posts`.
+pub fn can_create_posts(caps: &Capabilities) -> bool {
+    caps.can("edit_posts")
+}
+
+/// Statuses other than the default (`publish`) need `edit_posts`, except
+/// `private`, which `read_private_posts` also allows.
+pub fn status_forbidden(status: &str, caps: &Capabilities) -> bool {
+    if status == "publish" {
+        return false;
+    }
+    if caps.can("edit_posts") {
+        return false;
+    }
+    !(status == "private" && caps.can("read_private_posts"))
+}
+
+/// `post_password_required` for a REST request.
+///
+/// An empty password column is not protected. `edit` context plus `edit_post`
+/// bypasses the check. Otherwise the query password must match.
+pub fn content_hidden(stored_password: &str, provided: Option<&str>, edit_bypass: bool) -> bool {
+    if stored_password.is_empty() || edit_bypass {
+        return false;
+    }
+    !provided.is_some_and(|password| constant_time_eq(password, stored_password))
+}
+
+/// PHP `hash_equals`: different lengths are not equal.
+pub fn constant_time_eq(left: &str, right: &str) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.as_bytes().ct_eq(right.as_bytes()).into()
+}
+
+/// `get_permalink` for a post when the structure is `/%postname%/` or empty.
+///
+/// Draft, pending, auto-draft, and future posts use `?p=`. A published post
+/// substitutes the tokens this crate knows. `%author%` and `%category%` are
+/// left in place when the caller has not expanded them; the fixture structure
+/// is `/%postname%/`.
+pub fn post_permalink(
+    home: &str,
+    structure: &str,
+    id: i64,
+    status: &str,
+    slug: &str,
+    date: &str,
+) -> String {
+    let home = home.trim_end_matches('/');
+    let plain = matches!(status, "draft" | "pending" | "auto-draft" | "future")
+        || slug.is_empty()
+        || structure.is_empty();
+    if plain {
+        return format!("{home}/?p={id}");
+    }
+    let path = expand_structure(structure, id, slug, date);
+    format!("{home}{path}")
+}
+
+/// Whether a stored post password hides the body on this request.
+///
+/// `get_post_class` adds `post-password-required` while the body is hidden,
+/// and `post-password-protected` once the password has been accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostPassword {
+    Open,
+    Required,
+    Known,
+}
+
+/// `get_post_class` for a post on a REST request (not the home query).
+///
+/// Sticky classes are only added on the home query or in wp-admin, so a REST
+/// response does not include `sticky` or `status-sticky`.
+pub fn post_class_list(
+    id: i64,
+    status: &str,
+    format: &str,
+    password: PostPassword,
+    has_thumbnail: bool,
+    categories: &[PostTerm],
+    tags: &[PostTerm],
+) -> Vec<String> {
+    let format = if format.is_empty() {
+        "standard"
+    } else {
+        format
+    };
+    let mut classes = vec![
+        format!("post-{id}"),
+        "post".to_string(),
+        "type-post".to_string(),
+        format!("status-{status}"),
+        format!("format-{format}"),
+    ];
+    match password {
+        PostPassword::Required => classes.push("post-password-required".to_string()),
+        PostPassword::Known => classes.push("post-password-protected".to_string()),
+        PostPassword::Open => {}
+    }
+    // `current_theme_supports( 'post-thumbnails' )` is not known without a theme.
+    // The fixture theme supports thumbnails, so a set thumbnail adds the class
+    // unless the password is still required.
+    if has_thumbnail && password != PostPassword::Required {
+        classes.push("has-post-thumbnail".to_string());
+    }
+    classes.push("hentry".to_string());
+    for term in sorted_terms(categories) {
+        classes.push(format!("category-{}", html_class(&term.slug, term.id)));
+    }
+    for term in sorted_terms(tags) {
+        classes.push(format!("tag-{}", html_class(&term.slug, term.id)));
+    }
+    classes
+}
+
+/// Integer ids from the `sticky_posts` option. Unknown shapes yield an empty list.
+pub fn sticky_ids(raw: Option<&str>) -> Vec<i64> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    let PhpValue::Array(items) = maybe_unserialize(raw.as_bytes()) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|(_, value)| php_i64(value))
+        .collect()
+}
+
+/// `YYYY-MM-DD HH:MM:SS` to the REST `YYYY-MM-DDTHH:MM:SS` form.
+///
+/// A zero date is [`None`] (`prepare_date_response` returns null for GMT zeros;
+/// the fixture dates are real timestamps).
+pub fn mysql_to_rfc3339(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value.starts_with("0000-00-00") {
+        return None;
+    }
+    let mut formatted = value.to_string();
+    if formatted.len() >= 11 && formatted.as_bytes().get(10) == Some(&b' ') {
+        formatted.replace_range(10..11, "T");
+    }
+    Some(formatted)
+}
+
+/// MySQL `post_date` bound for a REST `date-time` value.
+///
+/// `rest_parse_date` accepts the WordPress `date-time` pattern. `WP_Date_Query`
+/// then parses it with `date_create` in the site timezone: a value with no zone
+/// keeps its clock time, and `Z` or a numeric offset is shifted into
+/// `site_offset_seconds` (seconds east of UTC). Impossible days overflow the
+/// way PHP's parser does (`2024-02-31` is 2 March in a leap year).
+pub fn rfc3339_to_site_local(value: &str, site_offset_seconds: i32) -> Option<String> {
+    let parsed = parse_rfc3339(value)?;
+    // A missing zone is already site-local, so the shift is zero. The conversion
+    // still runs so an impossible day overflows (`2024-02-31` → 2 March).
+    let delta = match parsed.zone_seconds {
+        Some(zone) => i64::from(site_offset_seconds) - i64::from(zone),
+        None => 0,
+    };
+    let shifted = shift_civil(&parsed, delta);
+    Some(format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        shifted.year, shifted.month, shifted.day, shifted.hour, shifted.minute, shifted.second
+    ))
+}
+
+struct CivilTime {
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    zone_seconds: Option<i32>,
+}
+
+fn parse_rfc3339(value: &str) -> Option<CivilTime> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 19 {
+        return None;
+    }
+    let separator = bytes.get(10).copied()?;
+    if separator != b'T' && separator != b't' && separator != b' ' {
+        return None;
+    }
+    if !is_date(&value[..10]) || !is_time(&value[11..19]) {
+        return None;
+    }
+    let year: i32 = value[..4].parse().ok()?;
+    let month: u32 = value[5..7].parse().ok()?;
+    let day: u32 = value[8..10].parse().ok()?;
+    let hour: u32 = value[11..13].parse().ok()?;
+    let minute: u32 = value[14..16].parse().ok()?;
+    let second: u32 = value[17..19].parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let zone_seconds = parse_zone(&value[19..])?;
+    Some(CivilTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        zone_seconds,
+    })
+}
+
+/// `None` when the suffix is not a WordPress `date-time` zone.
+/// `Some(None)` when the clock is zone-less (site local).
+fn parse_zone(rest: &str) -> Option<Option<i32>> {
+    let mut rest = rest;
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let digits = fraction
+            .find(|ch: char| !ch.is_ascii_digit())
+            .unwrap_or(fraction.len());
+        if digits == 0 {
+            return None;
+        }
+        rest = &fraction[digits..];
+    }
+    if rest.is_empty() {
+        return Some(None);
+    }
+    if rest == "Z" {
+        return Some(Some(0));
+    }
+    let (sign, offset) = if let Some(offset) = rest.strip_prefix('+') {
+        (1, offset)
+    } else {
+        let offset = rest.strip_prefix('-')?;
+        (-1, offset)
+    };
+    let (hours, minutes) = if let Some((hours, minutes)) = offset.split_once(':') {
+        if hours.len() != 2 || minutes.len() != 2 {
+            return None;
+        }
+        (hours, minutes)
+    } else if offset.len() == 2 {
+        (offset, "00")
+    } else {
+        return None;
+    };
+    if !hours.bytes().all(|byte| byte.is_ascii_digit())
+        || !minutes.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let hours: i32 = hours.parse().ok()?;
+    let minutes: i32 = minutes.parse().ok()?;
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(Some(sign * (hours * 3600 + minutes * 60)))
+}
+
+fn shift_civil(civil: &CivilTime, delta_seconds: i64) -> CivilTime {
+    let unix = unix_from_lenient(civil) + delta_seconds;
+    let (year, month, day, hour, minute, second) = civil_from_unix(unix);
+    CivilTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        zone_seconds: None,
+    }
+}
+
+fn unix_from_lenient(civil: &CivilTime) -> i64 {
+    let days = days_from_civil(civil.year, civil.month, 1) + i64::from(civil.day) - 1;
+    days * 86_400
+        + i64::from(civil.hour) * 3600
+        + i64::from(civil.minute) * 60
+        + i64::from(civil.second)
+}
+
+fn civil_from_unix(unix: i64) -> (i32, u32, u32, u32, u32, u32) {
+    let days = unix.div_euclid(86_400);
+    let mut time = unix.rem_euclid(86_400) as u32;
+    let hour = time / 3600;
+    time %= 3600;
+    let minute = time / 60;
+    let second = time % 60;
+    let (year, month, day) = civil_from_days(days);
+    (year, month, day, hour, minute, second)
+}
+
+/// Days since the Unix epoch. `month` is 1-12 and `day` is valid for that month.
+fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let year = i64::from(year) - i64::from(u8::from(month <= 2));
+    let era = year.div_euclid(400);
+    let year_of_era = (year - era * 400) as u64;
+    let month_prime = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * u64::from(month_prime) + 2) / 5 + u64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146097 + day_of_era as i64 - 719468
+}
+
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let day_of_era = (z - era * 146097) as u64;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    let mut year = year_of_era as i64 + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    };
+    if month <= 2 {
+        year += 1;
+    }
+    (year as i32, month as u32, day as u32)
+}
+
+fn edit_caps(user_id: i64, author: i64, status: &str) -> Vec<&'static str> {
+    if author != 0 && user_id == author {
+        if status == "publish" || status == "future" {
+            vec!["edit_published_posts"]
+        } else {
+            vec!["edit_posts"]
+        }
+    } else if status == "publish" || status == "future" {
+        vec!["edit_others_posts", "edit_published_posts"]
+    } else if status == "private" {
+        vec!["edit_others_posts", "edit_private_posts"]
+    } else {
+        vec!["edit_others_posts"]
+    }
+}
+
+fn delete_caps(user_id: i64, author: i64, status: &str) -> Vec<&'static str> {
+    if author != 0 && user_id == author {
+        if status == "publish" || status == "future" {
+            vec!["delete_published_posts"]
+        } else {
+            vec!["delete_posts"]
+        }
+    } else if status == "publish" || status == "future" {
+        vec!["delete_others_posts", "delete_published_posts"]
+    } else if status == "private" {
+        vec!["delete_others_posts", "delete_private_posts"]
+    } else {
+        vec!["delete_others_posts"]
+    }
+}
+
+fn read_caps(user_id: i64, author: i64, status: &str) -> Vec<&'static str> {
+    if author != 0 && user_id == author {
+        vec!["read"]
+    } else if status == "private" {
+        vec!["read_private_posts"]
+    } else {
+        edit_caps(user_id, author, status)
+    }
+}
+
+fn expand_structure(structure: &str, id: i64, slug: &str, date: &str) -> String {
+    let (year, month, day, hour, minute, second) = date_parts(date);
+    let mut path = structure.to_string();
+    let replacements = [
+        ("%year%", year),
+        ("%monthnum%", month),
+        ("%day%", day),
+        ("%hour%", hour),
+        ("%minute%", minute),
+        ("%second%", second),
+        ("%post_id%", id.to_string()),
+        ("%postname%", slug.to_string()),
+        ("%pagename%", slug.to_string()),
+    ];
+    for (token, value) in replacements {
+        path = path.replace(token, &value);
+    }
+    if path.starts_with('/') {
+        path
+    } else {
+        format!("/{path}")
+    }
+}
+
+fn date_parts(date: &str) -> (String, String, String, String, String, String) {
+    let bytes = date.as_bytes();
+    let take = |start: usize, end: usize, fallback: &str| {
+        if bytes.len() >= end {
+            date[start..end].to_string()
+        } else {
+            fallback.to_string()
+        }
+    };
+    (
+        take(0, 4, "0000"),
+        take(5, 7, "00"),
+        take(8, 10, "00"),
+        take(11, 13, "00"),
+        take(14, 16, "00"),
+        take(17, 19, "00"),
+    )
+}
+
+fn sorted_terms(terms: &[PostTerm]) -> Vec<&PostTerm> {
+    let mut terms: Vec<&PostTerm> = terms.iter().collect();
+    terms.sort_by(|left, right| {
+        left.name
+            .cmp(&right.name)
+            .then(left.slug.cmp(&right.slug))
+            .then(left.id.cmp(&right.id))
+    });
+    terms
+}
+
+fn html_class(slug: &str, id: i64) -> String {
+    let mut class = String::new();
+    for ch in slug.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            class.push(ch);
+        }
+    }
+    // `sanitize_html_class` then `is_numeric`, or a class that is only dashes.
+    let digits = class.strip_prefix('-').unwrap_or(class.as_str());
+    let numeric = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+    if class.trim_matches('-').is_empty() || numeric {
+        id.to_string()
+    } else {
+        class
+    }
+}
+
+fn php_i64(value: &PhpValue) -> Option<i64> {
+    match value {
+        PhpValue::Int(value) => Some(*value),
+        PhpValue::String(bytes) => std::str::from_utf8(bytes).ok()?.parse().ok(),
+        PhpValue::Bool(true) => Some(1),
+        PhpValue::Bool(false) => Some(0),
+        _ => None,
+    }
+}
+
+fn is_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[8..].iter().all(u8::is_ascii_digit)
+}
+
+fn is_time(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 8
+        && bytes[2] == b':'
+        && bytes[5] == b':'
+        && bytes[..2].iter().all(u8::is_ascii_digit)
+        && bytes[3..5].iter().all(u8::is_ascii_digit)
+        && bytes[6..].iter().all(u8::is_ascii_digit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor() -> Capabilities {
+        Capabilities::from_stored(
+            br#"a:1:{s:6:"editor";b:1;}"#,
+            br#"a:1:{s:6:"editor";a:2:{s:4:"name";s:6:"Editor";s:12:"capabilities";a:8:{s:10:"edit_posts";b:1;s:17:"edit_others_posts";b:1;s:20:"edit_published_posts";b:1;s:18:"edit_private_posts";b:1;s:12:"delete_posts";b:1;s:19:"delete_others_posts";b:1;s:22:"delete_published_posts";b:1;s:20:"delete_private_posts";b:1;}}}"#,
+        )
+    }
+
+    #[test]
+    fn anonymous_reads_published_posts_only() {
+        let caps = Capabilities::anonymous();
+        assert!(can_read_post(0, &caps, 1, "publish"));
+        assert!(!can_read_post(0, &caps, 1, "draft"));
+        assert!(!can_read_post(0, &caps, 1, "private"));
+        assert!(!can_edit_post(0, &caps, 1, "publish"));
+        assert!(!can_delete_post(0, &caps, 1, "publish"));
+        assert!(!can_create_posts(&caps));
+        assert!(status_forbidden("draft", &caps));
+        assert!(!status_forbidden("publish", &caps));
+    }
+
+    #[test]
+    fn editor_can_edit_and_delete_someone_elses_draft() {
+        let caps = editor();
+        assert!(can_read_post(3, &caps, 1, "draft"));
+        assert!(can_edit_post(3, &caps, 1, "draft"));
+        assert!(can_delete_post(3, &caps, 1, "draft"));
+        assert!(can_edit_post(3, &caps, 1, "publish"));
+        assert!(can_create_posts(&caps));
+        assert!(!status_forbidden("draft", &caps));
+    }
+
+    #[test]
+    fn permalinks_follow_status_and_structure() {
+        assert_eq!(
+            post_permalink(
+                "http://wp.test",
+                "/%postname%/",
+                1,
+                "publish",
+                "post-01",
+                "2024-01-15 12:00:00"
+            ),
+            "http://wp.test/post-01/"
+        );
+        assert_eq!(
+            post_permalink(
+                "http://wp.test/",
+                "/%postname%/",
+                25,
+                "draft",
+                "post-25",
+                "2024-02-08 12:00:00"
+            ),
+            "http://wp.test/?p=25"
+        );
+        assert_eq!(
+            post_permalink("http://wp.test", "", 4, "publish", "post-04", ""),
+            "http://wp.test/?p=4"
+        );
+    }
+
+    #[test]
+    fn class_list_matches_the_fixture_shape() {
+        let categories = [PostTerm {
+            id: 2,
+            name: "News".into(),
+            slug: "news".into(),
+        }];
+        let tags = [PostTerm {
+            id: 5,
+            name: "Rust".into(),
+            slug: "rust".into(),
+        }];
+        assert_eq!(
+            post_class_list(
+                1,
+                "publish",
+                "standard",
+                PostPassword::Open,
+                true,
+                &categories,
+                &tags
+            ),
+            [
+                "post-1",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "has-post-thumbnail",
+                "hentry",
+                "category-news",
+                "tag-rust"
+            ]
+        );
+    }
+
+    #[test]
+    fn password_gate_and_sticky_option() {
+        assert!(!content_hidden("", None, false));
+        assert!(content_hidden("secret", None, false));
+        assert!(!content_hidden("secret", Some("secret"), false));
+        assert!(content_hidden("secret", Some("nope"), false));
+        assert!(!content_hidden("secret", None, true));
+        assert_eq!(sticky_ids(Some("a:1:{i:0;i:1;}")), vec![1]);
+        assert!(sticky_ids(Some("not-php")).is_empty());
+    }
+
+    #[test]
+    fn dates_match_the_rest_shape() {
+        assert_eq!(
+            mysql_to_rfc3339("2024-01-15 12:00:00").as_deref(),
+            Some("2024-01-15T12:00:00")
+        );
+        assert_eq!(mysql_to_rfc3339("0000-00-00 00:00:00"), None);
+        assert_eq!(
+            rfc3339_to_site_local("2024-01-20T00:00:00", 0).as_deref(),
+            Some("2024-01-20 00:00:00")
+        );
+        assert_eq!(
+            rfc3339_to_site_local("2024-01-20T00:00:00Z", 0).as_deref(),
+            Some("2024-01-20 00:00:00")
+        );
+        assert_eq!(
+            rfc3339_to_site_local("2024-01-20T00:00:00", 5 * 3600).as_deref(),
+            Some("2024-01-20 00:00:00")
+        );
+        assert_eq!(
+            rfc3339_to_site_local("2024-01-20T05:00:00+05:00", 0).as_deref(),
+            Some("2024-01-20 00:00:00")
+        );
+        assert_eq!(
+            rfc3339_to_site_local("2024-01-20T00:00:00Z", 5 * 3600).as_deref(),
+            Some("2024-01-20 05:00:00")
+        );
+        assert_eq!(
+            rfc3339_to_site_local("2024-01-01T02:00:00+05:00", 0).as_deref(),
+            Some("2023-12-31 21:00:00")
+        );
+        assert_eq!(
+            rfc3339_to_site_local("2024-02-29T12:00:00", 0).as_deref(),
+            Some("2024-02-29 12:00:00")
+        );
+        assert_eq!(
+            rfc3339_to_site_local("2024-02-31T00:00:00", 0).as_deref(),
+            Some("2024-03-02 00:00:00")
+        );
+        assert_eq!(rfc3339_to_site_local("yesterday", 0), None);
+        assert_eq!(rfc3339_to_site_local("2024-01-20", 0), None);
+        assert_eq!(rfc3339_to_site_local("2024-01-20T00:00:00z", 0), None);
+        assert_eq!(rfc3339_to_site_local("2024-01-20T00:00:00+0500", 0), None);
+        assert_eq!(rfc3339_to_site_local("2024-13-01T00:00:00", 0), None);
+        assert_eq!(rfc3339_to_site_local("2024-01-20T99:00:00", 0), None);
+    }
+
+    #[test]
+    fn password_classes_follow_get_post_class() {
+        let required = post_class_list(
+            4,
+            "publish",
+            "standard",
+            PostPassword::Required,
+            true,
+            &[],
+            &[],
+        );
+        assert!(required.contains(&"post-password-required".to_string()));
+        assert!(!required.iter().any(|class| class == "has-post-thumbnail"));
+        assert!(
+            !required
+                .iter()
+                .any(|class| class == "post-password-protected")
+        );
+
+        let known = post_class_list(
+            4,
+            "publish",
+            "standard",
+            PostPassword::Known,
+            true,
+            &[],
+            &[],
+        );
+        assert!(known.contains(&"post-password-protected".to_string()));
+        assert!(known.contains(&"has-post-thumbnail".to_string()));
+
+        let categories = [PostTerm {
+            id: 9,
+            name: "Numbers".into(),
+            slug: "12".into(),
+        }];
+        let classes = post_class_list(
+            4,
+            "publish",
+            "standard",
+            PostPassword::Open,
+            false,
+            &categories,
+            &[],
+        );
+        assert!(classes.iter().any(|class| class == "category-9"));
+    }
+}

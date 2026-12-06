@@ -6,9 +6,15 @@
 
 mod config;
 mod error;
+mod posts;
+mod users;
 
 pub use config::{Config, TablePrefix};
 pub use error::Error;
+pub use posts::{
+    PostList, PostListQuery, PostMeta, PostOrder, PostRow, PostTerms, RevisionInfo, TermRecord,
+};
+pub use users::DbUser;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -40,6 +46,11 @@ impl Db {
 
     pub fn prefix(&self) -> &str {
         self.prefix.as_str()
+    }
+
+    /// `{prefix}{table}`. `table` is a fixed identifier, not request input.
+    pub(crate) fn table_name(&self, table: &str) -> String {
+        self.prefix.table(table)
     }
 
     /// Raw `option_value` for `option_name`, without `maybe_unserialize`.
