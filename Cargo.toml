@@ -19,6 +19,14 @@ http-body-util = "0.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "mysql"] }
+base64 = "0.22"
+bcrypt = "0.19"
+blake2 = "0.10"
+digest = "0.10"
+hmac = "0.12"
+md-5 = "0.10"
+sha2 = "0.10"
+subtle = "2"
 wp-core = { path = "crates/wp-core" }
 wp-db = { path = "crates/wp-db" }
 
