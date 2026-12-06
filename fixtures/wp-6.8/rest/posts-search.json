@@ -1,0 +1,248 @@
+{
+    "status": 200,
+    "headers": {
+        "Allow": "GET",
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\"",
+        "X-WP-Total": "2",
+        "X-WP-TotalPages": "1"
+    },
+    "body": [
+        {
+            "id": 8,
+            "date": "2024-01-22T12:00:00",
+            "date_gmt": "2024-01-22T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-08/"
+            },
+            "modified": "2024-01-22T12:00:00",
+            "modified_gmt": "2024-01-22T12:00:00",
+            "slug": "post-08",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-08/",
+            "title": {
+                "rendered": "Post 08"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 08. The lighthouse stands.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 08. The lighthouse stands.</p>\n",
+                "protected": false
+            },
+            "author": 2,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                3
+            ],
+            "tags": [
+                7
+            ],
+            "class_list": [
+                "post-8",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "hentry",
+                "category-guides",
+                "tag-fixtures"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/8",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/2"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=8"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/8/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=8"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=8"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=8"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 1,
+            "date": "2024-01-15T12:00:00",
+            "date_gmt": "2024-01-15T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-01/"
+            },
+            "modified": "2024-01-15T12:00:00",
+            "modified_gmt": "2024-01-15T12:00:00",
+            "slug": "post-01",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-01/",
+            "title": {
+                "rendered": "Post 01 sticky lighthouse"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 01.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 01.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 29,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": true,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                5
+            ],
+            "class_list": [
+                "post-1",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "has-post-thumbnail",
+                "hentry",
+                "category-news",
+                "tag-rust"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/1",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=1"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/1/revisions"
+                    }
+                ],
+                "wp:featuredmedia": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/media/29"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=1"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=1"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=1"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        }
+    ]
+}

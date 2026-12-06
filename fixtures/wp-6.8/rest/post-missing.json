@@ -1,0 +1,13 @@
+{
+    "status": 404,
+    "headers": {
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\""
+    },
+    "body": {
+        "code": "rest_post_invalid_id",
+        "message": "Invalid post ID.",
+        "data": {
+            "status": 404
+        }
+    }
+}
