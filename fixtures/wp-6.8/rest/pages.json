@@ -1,0 +1,299 @@
+{
+    "status": 200,
+    "headers": {
+        "Allow": "GET",
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\"",
+        "X-WP-Total": "3",
+        "X-WP-TotalPages": "1"
+    },
+    "body": [
+        {
+            "id": 28,
+            "date": "2024-03-03T12:00:00",
+            "date_gmt": "2024-03-03T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/about/"
+            },
+            "modified": "2024-03-03T12:00:00",
+            "modified_gmt": "2024-03-03T12:00:00",
+            "slug": "about",
+            "status": "publish",
+            "type": "page",
+            "link": "http://wp.test/about/",
+            "title": {
+                "rendered": "About"
+            },
+            "content": {
+                "rendered": "<p>Fixture about page.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture about page.</p>\n",
+                "protected": false
+            },
+            "author": 2,
+            "featured_media": 0,
+            "parent": 0,
+            "menu_order": 0,
+            "comment_status": "closed",
+            "ping_status": "closed",
+            "template": "",
+            "meta": {
+                "footnotes": ""
+            },
+            "class_list": [
+                "post-28",
+                "page",
+                "type-page",
+                "status-publish",
+                "hentry"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/pages/28",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/pages"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/page"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/2"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=28"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/pages/28/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=28"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 27,
+            "date": "2024-03-02T12:00:00",
+            "date_gmt": "2024-03-02T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/handbook/installation/"
+            },
+            "modified": "2024-03-02T12:00:00",
+            "modified_gmt": "2024-03-02T12:00:00",
+            "slug": "installation",
+            "status": "publish",
+            "type": "page",
+            "link": "http://wp.test/handbook/installation/",
+            "title": {
+                "rendered": "Installation"
+            },
+            "content": {
+                "rendered": "<p>Fixture installation page.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture installation page.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "parent": 26,
+            "menu_order": 0,
+            "comment_status": "closed",
+            "ping_status": "closed",
+            "template": "",
+            "meta": {
+                "footnotes": ""
+            },
+            "class_list": [
+                "post-27",
+                "page",
+                "type-page",
+                "status-publish",
+                "hentry"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/pages/27",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/pages"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/page"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=27"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/pages/27/revisions"
+                    }
+                ],
+                "up": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/pages/26"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=27"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 26,
+            "date": "2024-03-01T12:00:00",
+            "date_gmt": "2024-03-01T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/handbook/"
+            },
+            "modified": "2024-03-01T12:00:00",
+            "modified_gmt": "2024-03-01T12:00:00",
+            "slug": "handbook",
+            "status": "publish",
+            "type": "page",
+            "link": "http://wp.test/handbook/",
+            "title": {
+                "rendered": "Handbook"
+            },
+            "content": {
+                "rendered": "<p>Fixture handbook page.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture handbook page.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "parent": 0,
+            "menu_order": 0,
+            "comment_status": "closed",
+            "ping_status": "closed",
+            "template": "",
+            "meta": {
+                "footnotes": ""
+            },
+            "class_list": [
+                "post-26",
+                "page",
+                "type-page",
+                "status-publish",
+                "hentry"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/pages/26",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/pages"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/page"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=26"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/pages/26/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=26"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        }
+    ]
+}

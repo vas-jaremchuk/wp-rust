@@ -1,0 +1,938 @@
+{
+    "status": 200,
+    "headers": {
+        "Allow": "GET",
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\"",
+        "X-WP-Total": "8",
+        "X-WP-TotalPages": "1"
+    },
+    "body": [
+        {
+            "id": 22,
+            "date": "2024-02-05T12:00:00",
+            "date_gmt": "2024-02-05T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-22/"
+            },
+            "modified": "2024-02-05T12:00:00",
+            "modified_gmt": "2024-02-05T12:00:00",
+            "slug": "post-22",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-22/",
+            "title": {
+                "rendered": "Post 22"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 22.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 22.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                6
+            ],
+            "class_list": [
+                "post-22",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "hentry",
+                "category-news",
+                "tag-rest"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/22",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=22"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/22/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=22"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=22"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=22"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 19,
+            "date": "2024-02-02T12:00:00",
+            "date_gmt": "2024-02-02T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-19/"
+            },
+            "modified": "2024-02-02T12:00:00",
+            "modified_gmt": "2024-02-02T12:00:00",
+            "slug": "post-19",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-19/",
+            "title": {
+                "rendered": "Post 19"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 19.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 19.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                8
+            ],
+            "class_list": [
+                "post-19",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "hentry",
+                "category-news",
+                "tag-maria"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/19",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=19"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/19/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=19"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=19"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=19"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 16,
+            "date": "2024-01-30T12:00:00",
+            "date_gmt": "2024-01-30T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-16/"
+            },
+            "modified": "2024-01-30T12:00:00",
+            "modified_gmt": "2024-01-30T12:00:00",
+            "slug": "post-16",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-16/",
+            "title": {
+                "rendered": "Post 16"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 16.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 16.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                5
+            ],
+            "class_list": [
+                "post-16",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "hentry",
+                "category-news",
+                "tag-rust"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/16",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=16"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/16/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=16"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=16"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=16"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 13,
+            "date": "2024-01-27T12:00:00",
+            "date_gmt": "2024-01-27T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-13/"
+            },
+            "modified": "2024-01-27T12:00:00",
+            "modified_gmt": "2024-01-27T12:00:00",
+            "slug": "post-13",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-13/",
+            "title": {
+                "rendered": "Post 13"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 13.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 13.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                7
+            ],
+            "class_list": [
+                "post-13",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "hentry",
+                "category-news",
+                "tag-fixtures"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/13",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=13"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/13/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=13"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=13"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=13"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 10,
+            "date": "2024-01-24T12:00:00",
+            "date_gmt": "2024-01-24T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-10/"
+            },
+            "modified": "2024-01-24T12:00:00",
+            "modified_gmt": "2024-01-24T12:00:00",
+            "slug": "post-10",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-10/",
+            "title": {
+                "rendered": "Post 10"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 10.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 10.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                9
+            ],
+            "class_list": [
+                "post-10",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "hentry",
+                "category-news",
+                "tag-golden"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/10",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=10"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/10/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=10"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=10"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=10"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 7,
+            "date": "2024-01-21T12:00:00",
+            "date_gmt": "2024-01-21T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-07/"
+            },
+            "modified": "2024-01-21T12:00:00",
+            "modified_gmt": "2024-01-21T12:00:00",
+            "slug": "post-07",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-07/",
+            "title": {
+                "rendered": "Post 07"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 07.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 07.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                6
+            ],
+            "class_list": [
+                "post-7",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "hentry",
+                "category-news",
+                "tag-rest"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/7",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=7"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/7/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=7"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=7"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=7"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 4,
+            "date": "2024-01-18T12:00:00",
+            "date_gmt": "2024-01-18T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-04/"
+            },
+            "modified": "2024-01-18T12:00:00",
+            "modified_gmt": "2024-01-18T12:00:00",
+            "slug": "post-04",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-04/",
+            "title": {
+                "rendered": "Post 04"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 04.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 04.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 0,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": false,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                8
+            ],
+            "class_list": [
+                "post-4",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "hentry",
+                "category-news",
+                "tag-maria"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/4",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=4"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/4/revisions"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=4"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=4"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=4"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 1,
+            "date": "2024-01-15T12:00:00",
+            "date_gmt": "2024-01-15T12:00:00",
+            "guid": {
+                "rendered": "http://wp.test/post-01/"
+            },
+            "modified": "2024-01-15T12:00:00",
+            "modified_gmt": "2024-01-15T12:00:00",
+            "slug": "post-01",
+            "status": "publish",
+            "type": "post",
+            "link": "http://wp.test/post-01/",
+            "title": {
+                "rendered": "Post 01 sticky lighthouse"
+            },
+            "content": {
+                "rendered": "<p>Fixture body for post 01.</p>\n",
+                "protected": false
+            },
+            "excerpt": {
+                "rendered": "<p>Fixture body for post 01.</p>\n",
+                "protected": false
+            },
+            "author": 1,
+            "featured_media": 29,
+            "comment_status": "open",
+            "ping_status": "closed",
+            "sticky": true,
+            "template": "",
+            "format": "standard",
+            "meta": {
+                "footnotes": ""
+            },
+            "categories": [
+                2
+            ],
+            "tags": [
+                5
+            ],
+            "class_list": [
+                "post-1",
+                "post",
+                "type-post",
+                "status-publish",
+                "format-standard",
+                "has-post-thumbnail",
+                "hentry",
+                "category-news",
+                "tag-rust"
+            ],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts/1",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/types/post"
+                    }
+                ],
+                "author": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/users/1"
+                    }
+                ],
+                "replies": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/comments?post=1"
+                    }
+                ],
+                "version-history": [
+                    {
+                        "count": 0,
+                        "href": "http://wp.test/wp-json/wp/v2/posts/1/revisions"
+                    }
+                ],
+                "wp:featuredmedia": [
+                    {
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/media/29"
+                    }
+                ],
+                "wp:attachment": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/media?parent=1"
+                    }
+                ],
+                "wp:term": [
+                    {
+                        "taxonomy": "category",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/categories?post=1"
+                    },
+                    {
+                        "taxonomy": "post_tag",
+                        "embeddable": true,
+                        "href": "http://wp.test/wp-json/wp/v2/tags?post=1"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -1,0 +1,104 @@
+{
+    "status": 200,
+    "headers": {
+        "Allow": "GET",
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\"",
+        "X-WP-Total": "3",
+        "X-WP-TotalPages": "1"
+    },
+    "body": [
+        {
+            "id": 1,
+            "name": "admin",
+            "url": "http://wp.test",
+            "description": "Fixture administrator.",
+            "link": "http://wp.test/author/admin/",
+            "slug": "admin",
+            "avatar_urls": {
+                "24": "https://secure.gravatar.com/avatar/b62b7c7c63313d5e1984b9ae43bfb35891fb96cf5fbbacf83bc953a0eea5cd7a?s=24&d=mm&r=g",
+                "48": "https://secure.gravatar.com/avatar/b62b7c7c63313d5e1984b9ae43bfb35891fb96cf5fbbacf83bc953a0eea5cd7a?s=48&d=mm&r=g",
+                "96": "https://secure.gravatar.com/avatar/b62b7c7c63313d5e1984b9ae43bfb35891fb96cf5fbbacf83bc953a0eea5cd7a?s=96&d=mm&r=g"
+            },
+            "meta": [],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/users/1",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/users"
+                    }
+                ]
+            }
+        },
+        {
+            "id": 2,
+            "name": "Fixture Author",
+            "url": "",
+            "description": "Writes fixture posts.",
+            "link": "http://wp.test/author/author/",
+            "slug": "author",
+            "avatar_urls": {
+                "24": "https://secure.gravatar.com/avatar/77cab98505e5aef0b30ac1c732e9f9b1203ebc195b320f8ed3676e1577560c68?s=24&d=mm&r=g",
+                "48": "https://secure.gravatar.com/avatar/77cab98505e5aef0b30ac1c732e9f9b1203ebc195b320f8ed3676e1577560c68?s=48&d=mm&r=g",
+                "96": "https://secure.gravatar.com/avatar/77cab98505e5aef0b30ac1c732e9f9b1203ebc195b320f8ed3676e1577560c68?s=96&d=mm&r=g"
+            },
+            "meta": [],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/users/2",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/users"
+                    }
+                ]
+            }
+        },
+        {
+            "id": 3,
+            "name": "Fixture Editor",
+            "url": "",
+            "description": "Edits fixture posts.",
+            "link": "http://wp.test/author/editor/",
+            "slug": "editor",
+            "avatar_urls": {
+                "24": "https://secure.gravatar.com/avatar/7c19b5a15b672a3356055203b4660c9c7106f6f072ec6a7a1c2eb89b3fab2993?s=24&d=mm&r=g",
+                "48": "https://secure.gravatar.com/avatar/7c19b5a15b672a3356055203b4660c9c7106f6f072ec6a7a1c2eb89b3fab2993?s=48&d=mm&r=g",
+                "96": "https://secure.gravatar.com/avatar/7c19b5a15b672a3356055203b4660c9c7106f6f072ec6a7a1c2eb89b3fab2993?s=96&d=mm&r=g"
+            },
+            "meta": [],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/users/3",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/users"
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -1,0 +1,231 @@
+{
+    "status": 200,
+    "headers": {
+        "Allow": "GET",
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\"",
+        "X-WP-Total": "5",
+        "X-WP-TotalPages": "1"
+    },
+    "body": [
+        {
+            "id": 7,
+            "count": 4,
+            "description": "Tag fixtures.",
+            "link": "http://wp.test/tag/fixtures/",
+            "name": "Fixtures",
+            "slug": "fixtures",
+            "taxonomy": "post_tag",
+            "meta": [],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags/7",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/taxonomies/post_tag"
+                    }
+                ],
+                "wp:post_type": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts?tags=7"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 9,
+            "count": 4,
+            "description": "Tag golden.",
+            "link": "http://wp.test/tag/golden/",
+            "name": "Golden",
+            "slug": "golden",
+            "taxonomy": "post_tag",
+            "meta": [],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags/9",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/taxonomies/post_tag"
+                    }
+                ],
+                "wp:post_type": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts?tags=9"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 8,
+            "count": 4,
+            "description": "Tag maria.",
+            "link": "http://wp.test/tag/maria/",
+            "name": "Maria",
+            "slug": "maria",
+            "taxonomy": "post_tag",
+            "meta": [],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags/8",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/taxonomies/post_tag"
+                    }
+                ],
+                "wp:post_type": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts?tags=8"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 6,
+            "count": 5,
+            "description": "Tag rest.",
+            "link": "http://wp.test/tag/rest/",
+            "name": "REST",
+            "slug": "rest",
+            "taxonomy": "post_tag",
+            "meta": [],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags/6",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/taxonomies/post_tag"
+                    }
+                ],
+                "wp:post_type": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts?tags=6"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": 5,
+            "count": 5,
+            "description": "Tag rust.",
+            "link": "http://wp.test/tag/rust/",
+            "name": "Rust",
+            "slug": "rust",
+            "taxonomy": "post_tag",
+            "meta": [],
+            "_links": {
+                "self": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags/5",
+                        "targetHints": {
+                            "allow": [
+                                "GET"
+                            ]
+                        }
+                    }
+                ],
+                "collection": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/tags"
+                    }
+                ],
+                "about": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/taxonomies/post_tag"
+                    }
+                ],
+                "wp:post_type": [
+                    {
+                        "href": "http://wp.test/wp-json/wp/v2/posts?tags=5"
+                    }
+                ],
+                "curies": [
+                    {
+                        "name": "wp",
+                        "href": "https://api.w.org/{rel}",
+                        "templated": true
+                    }
+                ]
+            }
+        }
+    ]
+}

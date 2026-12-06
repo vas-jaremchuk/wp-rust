@@ -1,0 +1,25 @@
+# Requests recorded by scripts/fixtures/record.sh against http://wp.test.
+# Format: <name> GET <path> [editor]
+# "editor" sends HTTP Basic auth as the editor user with the fixture
+# application password (see NORMALISE.md).
+
+index GET /wp-json
+namespace GET /wp-json/wp/v2
+posts GET /wp-json/wp/v2/posts
+posts-page-2 GET /wp-json/wp/v2/posts?page=2
+posts-per-page-5 GET /wp-json/wp/v2/posts?per_page=5
+posts-search GET /wp-json/wp/v2/posts?search=lighthouse
+posts-category GET /wp-json/wp/v2/posts?categories=2
+posts-tag GET /wp-json/wp/v2/posts?tags=5
+posts-orderby-title GET /wp-json/wp/v2/posts?orderby=title&order=asc
+posts-page-past-end GET /wp-json/wp/v2/posts?page=999
+post GET /wp-json/wp/v2/posts/1
+post-missing GET /wp-json/wp/v2/posts/999999
+pages GET /wp-json/wp/v2/pages
+categories GET /wp-json/wp/v2/categories
+tags GET /wp-json/wp/v2/tags
+users GET /wp-json/wp/v2/users
+media GET /wp-json/wp/v2/media
+comments GET /wp-json/wp/v2/comments
+posts-draft-anon GET /wp-json/wp/v2/posts?status=draft
+posts-draft-editor GET /wp-json/wp/v2/posts?status=draft editor

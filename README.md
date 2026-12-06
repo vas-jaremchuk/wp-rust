@@ -22,6 +22,29 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+## Fixtures
+
+`fixtures/wp-6.8/` is a recording of WordPress 6.8 on MariaDB 11.4: table
+structure (`schema.sql`), sample rows (`sample.sql`), and REST responses
+(`rest/*.json`) for the requests in `rest/requests.txt`. Fields that move
+between runs, and fields a comparison should ignore, are listed in
+`fixtures/wp-6.8/rest/NORMALISE.md`.
+
+Re-record after a WordPress upgrade, or when the request list changes. Docker
+is required (Docker Desktop, OrbStack, or the Linux engine). The script pulls
+`wordpress:6.8-php8.3-apache`, `wordpress:cli-php8.3`, and `mariadb:11.4`, and
+does not publish host ports.
+
+```bash
+scripts/fixtures/record.sh
+```
+
+`KEEP_CONTAINERS=1` leaves the stack up after the script exits, including when a
+run fails. Fixture logins
+`admin`, `author`, `editor`, and `subscriber` all use the password `password`.
+The editor's application password is `FixtureAppPassword0001`. They are part of
+the fixture, not secrets. The same details are in `NORMALISE.md`.
+
 ## Layout
 
 | Path | What |
