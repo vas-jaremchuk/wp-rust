@@ -18,7 +18,9 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "mysql"] }
 wp-core = { path = "crates/wp-core" }
+wp-db = { path = "crates/wp-db" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

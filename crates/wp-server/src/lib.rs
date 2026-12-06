@@ -3,7 +3,16 @@
 use axum::{Json, Router, extract::State, routing::get};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use wp_core::SiteInfo;
+use wp_core::{RawSiteOptions, SiteInfo};
+
+/// Namespaces WordPress 6.8 core registers on the fixture site, in that order.
+/// `routes` stays limited to endpoints this server implements.
+const NAMESPACES: &[&str] = &[
+    "oembed/1.0",
+    "wp/v2",
+    "wp-site-health/v1",
+    "wp-block-editor/v1",
+];
 
 #[derive(Clone, Default)]
 pub struct AppState {
@@ -18,7 +27,53 @@ pub fn app(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// `GET /wp-json`: the REST API discovery document (WP_REST_Server::get_index).
+/// `WP_NO_DB=1` starts the server without connecting. Any other value connects.
+pub fn skip_database(flag: Option<&str>) -> bool {
+    flag == Some("1")
+}
+
+/// Loads [`AppState`] from the environment.
+///
+/// `WP_NO_DB=1` keeps the built-in site and does not open a database, so tests
+/// that only need `/healthz` can run without MariaDB. Otherwise `DB_*` and
+/// `WP_TABLE_PREFIX` are required.
+pub async fn state_from_env() -> Result<AppState, wp_db::Error> {
+    if skip_database(std::env::var("WP_NO_DB").ok().as_deref()) {
+        tracing::info!("WP_NO_DB=1; serving without a database");
+        return Ok(AppState::default());
+    }
+    let config = wp_db::Config::from_env()?;
+    let db = wp_db::Db::connect(&config).await?;
+    tracing::info!(prefix = db.prefix(), "connected to the WordPress database");
+    let site = load_site(&db).await?;
+    Ok(AppState {
+        site: Arc::new(site),
+    })
+}
+
+/// Site fields `GET /wp-json` reads from options.
+pub async fn load_site(db: &wp_db::Db) -> Result<SiteInfo, wp_db::Error> {
+    let blogname = raw_option(db, "blogname").await?;
+    let blogdescription = raw_option(db, "blogdescription").await?;
+    let siteurl = raw_option(db, "siteurl").await?;
+    let home = raw_option(db, "home").await?;
+    let gmt_offset = raw_option(db, "gmt_offset").await?;
+    let timezone_string = raw_option(db, "timezone_string").await?;
+    Ok(SiteInfo::from_raw_options(RawSiteOptions {
+        blogname: &blogname,
+        blogdescription: &blogdescription,
+        siteurl: &siteurl,
+        home: &home,
+        gmt_offset: &gmt_offset,
+        timezone_string: &timezone_string,
+    }))
+}
+
+async fn raw_option(db: &wp_db::Db, name: &str) -> Result<String, wp_db::Error> {
+    Ok(db.option(name).await?.unwrap_or_default())
+}
+
+/// `GET /wp-json`: the REST API discovery document (`WP_REST_Server::get_index`).
 async fn rest_index(State(state): State<AppState>) -> Json<Value> {
     let site = &state.site;
     Json(json!({
@@ -26,10 +81,24 @@ async fn rest_index(State(state): State<AppState>) -> Json<Value> {
         "description": site.description,
         "url": site.url,
         "home": site.home,
-        "gmt_offset": 0,
-        "timezone_string": "",
-        "namespaces": ["wp/v2"],
+        "gmt_offset": site.gmt_offset,
+        "timezone_string": site.timezone_string,
+        "namespaces": NAMESPACES,
         "authentication": [],
         "routes": {},
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_db_flag_is_only_the_digit_one() {
+        assert!(skip_database(Some("1")));
+        assert!(!skip_database(Some("0")));
+        assert!(!skip_database(Some("true")));
+        assert!(!skip_database(Some("")));
+        assert!(!skip_database(None));
+    }
 }

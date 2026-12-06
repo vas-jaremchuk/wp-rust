@@ -26,6 +26,16 @@ async fn rest_index_lists_wp_v2_namespace() {
     let (status, body) = get("/wp-json").await;
     assert_eq!(status, 200);
     let json: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["namespaces"][0], "wp/v2");
+    assert_eq!(
+        json["namespaces"],
+        serde_json::json!([
+            "oembed/1.0",
+            "wp/v2",
+            "wp-site-health/v1",
+            "wp-block-editor/v1"
+        ])
+    );
     assert_eq!(json["description"], "Just another WordPress site");
+    assert_eq!(json["gmt_offset"], 0);
+    assert_eq!(json["timezone_string"], "");
 }
