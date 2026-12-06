@@ -196,7 +196,7 @@ def start_branch(n):
 
 
 def commit_push(branch, message):
-    run(["git", "add", "-A", "--", ".", ":!.factory", ":!.env"])
+    run(["git", "add", "-A"])
     if not run(["git", "diff", "--cached", "--name-only"]).stdout.strip():
         return False
     run(["git", "commit", "-m", message])
@@ -205,7 +205,7 @@ def commit_push(branch, message):
 
 
 def diff_vs_main():
-    run(["git", "add", "-A", "-N", "--", ".", ":!.factory", ":!.env"], check=False)
+    run(["git", "add", "-A", "-N"], check=False)
     return run(["git", "diff", "origin/main", "--", ".", ":!.factory"]).stdout
 
 
@@ -235,8 +235,17 @@ def wait_ci(pr_number):
     """Return (passed, failure_log)."""
     time.sleep(20)  # let GitHub register the run
     for _ in range(180):  # up to ~90 min
-        checks = gh_json("pr", "checks", str(pr_number), "--json", "name,state,link") or []
-        states = {c["state"] for c in checks}
+        rollup = (gh_json("pr", "view", str(pr_number), "--json", "statusCheckRollup")
+                  or {}).get("statusCheckRollup") or []
+        checks = rollup
+        states = set()
+        for c in rollup:
+            if c.get("__typename") == "StatusContext" or "state" in c and "status" not in c:
+                states.add(c.get("state") or "PENDING")
+            elif (c.get("status") or "").upper() != "COMPLETED":
+                states.add("PENDING")
+            else:
+                states.add((c.get("conclusion") or "PENDING").upper())
         if checks and not states & {"PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"}:
             if states <= {"SUCCESS", "SKIPPED", "NEUTRAL"}:
                 return True, ""
@@ -264,11 +273,14 @@ def touches_protected(pr_number):
 def work_issue(issue, args):
     n = issue["number"]
     log(f"=== issue #{n}: {issue['title']}")
-    branch = start_branch(n)
+    branch = f"factory/issue-{n}" if args.resume else start_branch(n)
     (ROOT / ".factory").mkdir(exist_ok=True)
-    (ROOT / ".factory" / "summary.md").unlink(missing_ok=True)
+    if not args.resume:
+        (ROOT / ".factory" / "summary.md").unlink(missing_ok=True)
 
-    if not call_agent(implement_prompt(issue), f"issue-{n}-implement"):
+    if args.resume:
+        log("--resume: keeping the work in the tree, skipping implement")
+    elif not call_agent(implement_prompt(issue), f"issue-{n}-implement"):
         return False
     max_fix = int(os.environ.get("MAX_FIX", "3"))
     for attempt in range(max_fix + 1):
@@ -335,6 +347,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-review", action="store_true")
     ap.add_argument("--no-merge", action="store_true")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue on the current branch with the work already in the tree")
     args = ap.parse_args()
     load_env()
     if not os.environ.get("CURSOR_API_KEY"):
@@ -349,7 +363,8 @@ def main():
         for i in issues:
             print(f"#{i['number']}: {i['title']}")
         return
-    ensure_clean_main()
+    if not args.resume:
+        ensure_clean_main()
     for issue in issues:
         if not work_issue(issue, args):
             raise SystemExit(f"stopped at issue #{issue['number']}; branch factory/issue-{issue['number']} kept")
