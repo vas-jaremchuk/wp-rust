@@ -1,0 +1,19 @@
+[package]
+name = "wp-db"
+description = "WordPress database access for MariaDB and MySQL."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Loads fixtures and is used by integration tests in other crates.
+testing = []
+
+[dependencies]
+sqlx.workspace = true
+tokio.workspace = true
+wp-core.workspace = true
+
+[lints]
+workspace = true
