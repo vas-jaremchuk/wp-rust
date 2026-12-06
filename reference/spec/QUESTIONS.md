@@ -41,3 +41,7 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-06, issue 5.** `before` and `after` shift a zoned timestamp by the same `gmt_offset` approximation the REST index uses (issue 3), not a zoneinfo database, so daylight-saving is not applied. A value with no zone is left as site-local clock time. Confirm that matches the index decision.
 
 - **2026-12-06, issue 5.** `has-post-thumbnail` is added whenever a thumbnail id is set and the password is not still required. WordPress also requires `current_theme_supports( 'post-thumbnails' )`. The fixture theme supports thumbnails, and this server does not load themes. Confirm the class should stay tied to the thumbnail id.
+
+- **2026-12-06, issue 6.** Term `search` is one `LIKE` on `name` and `slug`, after PHP `trim`. `sanitize_text_field` is not applied, so tags and percent-encoded bytes in the search string are not stripped. The fixture does not search terms. Confirm that can wait.
+
+- **2026-12-06, issue 6.** The `slug` filter runs an ASCII `sanitize_title`: lowercase, spaces and dots become dashes, other characters drop. `remove_accents` is not applied, so a non-ASCII slug is not folded to ASCII. The fixture slugs are ASCII. Confirm accents can wait.

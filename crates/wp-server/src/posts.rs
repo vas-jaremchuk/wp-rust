@@ -69,6 +69,9 @@ pub async fn rest_route(State(state): State<AppState>, request: Request) -> Resp
 
 async fn dispatch(state: &AppState, path: &str, query: &str, headers: &HeaderMap) -> Response {
     let path = path.trim_end_matches('/');
+    if let Some(response) = crate::terms::try_dispatch(state, path, query, headers).await {
+        return response;
+    }
     let Some(rest) = path.strip_prefix("/wp/v2/posts") else {
         return fail(&state.site.home, no_route(), None);
     };
@@ -360,7 +363,7 @@ async fn item(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> R
     )
 }
 
-async fn principal(
+pub(crate) async fn principal(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<crate::auth::Principal, RestError> {
@@ -649,7 +652,7 @@ fn collection_link(home: &str, pairs: &[(String, String)], page: i64, max_pages:
     }
 }
 
-fn api_link(home: &str) -> String {
+pub(crate) fn api_link(home: &str) -> String {
     format!(
         "<{}/wp-json/>; rel=\"https://api.w.org/\"",
         home.trim_end_matches('/')
@@ -717,7 +720,7 @@ enum FieldNode {
     Children(BTreeMap<String, FieldNode>),
 }
 
-fn filter_fields(value: &Value, fields: &[String]) -> Value {
+pub(crate) fn filter_fields(value: &Value, fields: &[String]) -> Value {
     let tree = field_tree(fields);
     match value {
         Value::Array(items) => Value::Array(
@@ -778,7 +781,7 @@ fn filter_object(value: &Value, fields: &BTreeMap<String, FieldNode>) -> Value {
     Value::Object(kept)
 }
 
-fn respond(
+pub(crate) fn respond(
     status: StatusCode,
     body: Value,
     allow: Option<&str>,
@@ -801,7 +804,7 @@ fn respond(
     response
 }
 
-fn fail(home: &str, err: RestError, allow: Option<&str>) -> Response {
+pub(crate) fn fail(home: &str, err: RestError, allow: Option<&str>) -> Response {
     respond(err.status(), err.body(), allow, &[("Link", api_link(home))])
 }
 
@@ -821,7 +824,7 @@ fn invalid_page() -> RestError {
     )
 }
 
-fn no_route() -> RestError {
+pub(crate) fn no_route() -> RestError {
     RestError::new(
         "rest_no_route",
         "No route was found matching the URL and request method.",
@@ -846,7 +849,7 @@ fn forbidden_context(collection: bool, logged_in: bool) -> RestError {
     )
 }
 
-fn database_unavailable() -> RestError {
+pub(crate) fn database_unavailable() -> RestError {
     RestError::new(
         "rest_database_error",
         "The database is not connected.",
