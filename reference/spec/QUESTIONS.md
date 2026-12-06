@@ -17,3 +17,13 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-06, issue 2.** `maybe_serialize` of null, bool, int, and float returns the value unchanged, as in WordPress. It does not apply MySQL's string cast (`true` → `1`, `false` and `null` → empty). Confirm that cast belongs with the options writer.
 
 - **2026-12-06, issue 3.** `GET /wp-json` `gmt_offset` follows `pre_option_gmt_offset` → `wp_timezone_override_offset`. An empty or `"0"` `timezone_string` makes the filter return false, so the field is the raw `gmt_offset` string (`"0"`, `"5.5"`). `UTC` and fixed `Etc/GMT` zones PHP can open (`Etc/GMT+1`…`+12` and `Etc/GMT-1`…`-14`) are JSON numbers. Any other name (`America/New_York`) uses the stored `gmt_offset` parsed as a number, not a zoneinfo lookup, so daylight-saving offsets are not applied. Confirm whether a timezone database should be added.
+
+- **2026-12-06, issue 4.** WordPress 6.8.3 `wp_hash_password` trims (PHP's default mask: space, tab, LF, CR, VT, NUL) before the HMAC-SHA384 pre-hash. `wp_check_password` does not trim on the `$wp` path, so a password with leading or trailing whitespace does not verify against the hash just created from it. `wp_authenticate` trims before the user-password check, which hides this for normal login. `hash` trims and `check` does not. Confirm that should stay (trac #65144 is still open).
+
+- **2026-12-06, issue 4.** `wp_check_password` sends only `$P$` to phpass. `$H$` (the same portable hash, used by phpBB) falls through to `password_verify` and fails. `PasswordHash::crypt_private` accepts both identifiers. `check` accepts `$H$` because this issue lists phpass `$P$`/`$H$`. Confirm `$H$` should keep verifying.
+
+- **2026-12-06, issue 4.** `wp_check_password` does not accept `$generic$`. `WP_Application_Passwords::check_password` does, and older application passwords fall back to `wp_check_password`. `check` accepts `$generic$` and the user-password formats together. `needs_rehash` is true for `$generic$` (it is not a `$wp` bcrypt hash). Confirm `check` should keep accepting `$generic$`, and that application passwords must not be upgraded through `needs_rehash` / `hash`.
+
+- **2026-12-06, issue 4.** `wp_authenticate_application_password` strips non-alphanumeric characters (`preg_replace('/[^a-z\d]/i', '', $password)`) before `WP_Application_Passwords::check_password`. `check` does not strip. Confirm that belongs with authentication.
+
+- **2026-12-06, issue 4.** The non-prefix branch of `wp_check_password` is `password_verify`, which also accepts argon2i and argon2id when PHP is built with them. `check` verifies bcrypt (`$2a$`, `$2b$`, `$2y$`) on that branch and returns false for argon2. Confirm argon2 can wait.
