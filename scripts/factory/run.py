@@ -109,7 +109,7 @@ Before changing code, read AGENTS.md and reference/spec/README.md and follow the
 Rules for this session:
 - Work only on the task below. Do not start other issues.
 - Do NOT run git commit, git push, git checkout or create branches; the factory does that.
-- Do not edit .github/, .archon/, rust-toolchain.toml, or .env.
+- Do not edit .github/, .archon/, scripts/factory/, rust-toolchain.toml, or .env.
 - Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and
   `cargo test --workspace --locked` before you finish, and fix what fails.
 - If Cargo.lock must change, change it only through cargo commands.
