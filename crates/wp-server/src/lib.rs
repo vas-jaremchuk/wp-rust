@@ -7,7 +7,8 @@ mod query;
 mod terms;
 mod users;
 
-use axum::{Json, Router, extract::State, routing::get};
+use axum::middleware::Next;
+use axum::{Json, Router, extract::Request, extract::State, middleware, routing::get};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use wp_core::{RawSiteOptions, SiteInfo};
@@ -51,11 +52,20 @@ pub fn app(state: AppState) -> Router {
         .route("/wp-json/wp/v2/tags/{id}/", get(terms::get_tag))
         .route("/wp-json/wp/v2/users", get(users::list_users))
         .route("/wp-json/wp/v2/users/", get(users::list_users))
+        .route("/wp-json/wp/v2/users/me", get(users::current_user))
+        .route("/wp-json/wp/v2/users/me/", get(users::current_user))
         .route("/wp-json/wp/v2/users/{id}", get(users::get_user))
         .route("/wp-json/wp/v2/users/{id}/", get(users::get_user))
         .route("/", get(posts::rest_route))
         .route("/index.php", get(posts::rest_route))
+        .layer(middleware::from_fn(attach_client_ip))
         .with_state(state)
+}
+
+/// Makes the connection address available while the handler authenticates.
+async fn attach_client_ip(request: Request, next: Next) -> axum::response::Response {
+    let ip = auth::peer_ip(request.extensions());
+    auth::with_client_ip(ip, next.run(request)).await
 }
 
 /// `WP_NO_DB=1` starts the server without connecting. Any other value connects.

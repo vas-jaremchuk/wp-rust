@@ -216,6 +216,88 @@ pub fn constant_time_eq(left: &str, right: &str) -> bool {
     left.as_bytes().ct_eq(right.as_bytes()).into()
 }
 
+/// `get_sample_permalink` template (`permalink_template` in `context=edit`).
+///
+/// `plain` is [`sample_permalink_is_plain`]. `%postname%` or `%pagename%` is
+/// left in place. Page ancestors are the parent path only. An empty structure
+/// is `?p=` or `?page_id=`. The static front page is [`front_page_permalink`],
+/// applied by the caller before this function.
+#[must_use]
+pub fn sample_permalink_template(
+    home: &str,
+    structure: &str,
+    hierarchical: bool,
+    id: i64,
+    date: &str,
+    ancestor_slugs: &[&str],
+    plain: bool,
+) -> String {
+    let home = home.trim_end_matches('/');
+    if structure.is_empty() || plain {
+        return if hierarchical {
+            format!("{home}/?page_id={id}")
+        } else {
+            format!("{home}/?p={id}")
+        };
+    }
+    if hierarchical {
+        let mut path = String::new();
+        if structure.trim_start_matches('/').starts_with("index.php") {
+            path.push_str("/index.php");
+        }
+        for slug in ancestor_slugs {
+            if slug.is_empty() {
+                continue;
+            }
+            path.push('/');
+            path.push_str(slug);
+        }
+        path.push_str("/%pagename%");
+        if structure.ends_with('/') {
+            path.push('/');
+        }
+        return format!("{home}{path}");
+    }
+    // `get_permalink( $post, true )` leaves `%postname%` and still expands dates.
+    let path = expand_structure(structure, id, "%postname%", date);
+    format!("{home}{path}")
+}
+
+/// `wp_force_plain_post_permalink` after `get_sample_permalink` promotes drafts.
+///
+/// `auto-draft`, `draft`, `pending`, and `future` are rewritten to `publish`
+/// before the check, so they stay pretty. `private` is pretty only when the
+/// caller can `read_post`. Everything else (`trash` included) is plain.
+#[must_use]
+pub fn sample_permalink_is_plain(status: &str, can_read: bool) -> bool {
+    match status {
+        "auto-draft" | "draft" | "pending" | "future" | "publish" => false,
+        "private" => !can_read,
+        _ => true,
+    }
+}
+
+/// Slug `get_sample_permalink( $id, $title, '' )` stores before uniqueness.
+///
+/// The posts controller passes an empty name, so the title is sanitized. An
+/// empty result falls back to the post id. Suffixes from `wp_unique_post_slug`
+/// are not applied here.
+#[must_use]
+pub fn sample_generated_slug(title: &str, id: i64) -> String {
+    let slug = crate::term::sanitize_title(title);
+    if slug.is_empty() {
+        id.to_string()
+    } else {
+        slug
+    }
+}
+
+/// `block_version`: 1 when the content contains a block delimiter.
+#[must_use]
+pub fn block_version(content: &str) -> i64 {
+    if content.contains("<!-- wp:") { 1 } else { 0 }
+}
+
 /// `get_permalink` for a post when the structure is `/%postname%/` or empty.
 ///
 /// Draft, pending, auto-draft, and future posts use `?p=`. A published post
@@ -729,6 +811,74 @@ mod tests {
             br#"a:1:{s:6:"editor";b:1;}"#,
             br#"a:1:{s:6:"editor";a:2:{s:4:"name";s:6:"Editor";s:12:"capabilities";a:8:{s:10:"edit_posts";b:1;s:17:"edit_others_posts";b:1;s:20:"edit_published_posts";b:1;s:18:"edit_private_posts";b:1;s:12:"delete_posts";b:1;s:19:"delete_others_posts";b:1;s:22:"delete_published_posts";b:1;s:20:"delete_private_posts";b:1;}}}"#,
         )
+    }
+
+    #[test]
+    fn sample_permalinks_leave_the_name_token() {
+        assert!(!sample_permalink_is_plain("draft", false));
+        assert!(!sample_permalink_is_plain("publish", false));
+        assert!(sample_permalink_is_plain("private", false));
+        assert!(!sample_permalink_is_plain("private", true));
+        assert!(sample_permalink_is_plain("trash", true));
+        assert_eq!(
+            sample_permalink_template(
+                "http://wp.test",
+                "/%postname%/",
+                false,
+                1,
+                "2024-01-15 12:00:00",
+                &[],
+                false,
+            ),
+            "http://wp.test/%postname%/"
+        );
+        assert_eq!(
+            sample_permalink_template(
+                "http://wp.test",
+                "/%postname%/",
+                true,
+                27,
+                "2024-03-02 12:00:00",
+                &["handbook"],
+                false,
+            ),
+            "http://wp.test/handbook/%pagename%/"
+        );
+        assert_eq!(
+            sample_permalink_template("http://wp.test", "", false, 24, "", &[], false),
+            "http://wp.test/?p=24"
+        );
+        assert_eq!(
+            sample_permalink_template(
+                "http://wp.test",
+                "/%postname%/",
+                false,
+                9,
+                "2024-01-15 12:00:00",
+                &[],
+                true,
+            ),
+            "http://wp.test/?p=9"
+        );
+        assert_eq!(
+            sample_permalink_template(
+                "http://wp.test",
+                "/%postname%/",
+                true,
+                27,
+                "2024-03-02 12:00:00",
+                &["handbook"],
+                true,
+            ),
+            "http://wp.test/?page_id=27"
+        );
+        assert_eq!(
+            sample_generated_slug("Post 01 sticky lighthouse", 1),
+            "post-01-sticky-lighthouse"
+        );
+        assert_eq!(sample_generated_slug("...", 4), "4");
+        assert_eq!(block_version("<!-- wp:paragraph -->"), 1);
+        assert_eq!(block_version("Fixture body"), 0);
     }
 
     #[test]
