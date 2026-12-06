@@ -5,6 +5,7 @@ mod error;
 mod posts;
 mod query;
 mod terms;
+mod users;
 
 use axum::{Json, Router, extract::State, routing::get};
 use serde_json::{Value, json};
@@ -48,6 +49,10 @@ pub fn app(state: AppState) -> Router {
         .route("/wp-json/wp/v2/tags/", get(terms::list_tags))
         .route("/wp-json/wp/v2/tags/{id}", get(terms::get_tag))
         .route("/wp-json/wp/v2/tags/{id}/", get(terms::get_tag))
+        .route("/wp-json/wp/v2/users", get(users::list_users))
+        .route("/wp-json/wp/v2/users/", get(users::list_users))
+        .route("/wp-json/wp/v2/users/{id}", get(users::get_user))
+        .route("/wp-json/wp/v2/users/{id}/", get(users::get_user))
         .route("/", get(posts::rest_route))
         .route("/index.php", get(posts::rest_route))
         .with_state(state)

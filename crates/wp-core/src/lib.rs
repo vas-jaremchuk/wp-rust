@@ -9,6 +9,7 @@ pub mod password;
 pub mod php;
 pub mod post;
 pub mod term;
+pub mod user;
 
 /// The WordPress release whose behaviour this project reproduces.
 pub const WP_COMPAT_VERSION: &str = "6.8";

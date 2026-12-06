@@ -47,3 +47,9 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-06, issue 6.** The `slug` filter runs an ASCII `sanitize_title`: lowercase, spaces and dots become dashes, other characters drop. `remove_accents` is not applied, so a non-ASCII slug is not folded to ASCII. The fixture slugs are ASCII. Confirm accents can wait.
 
 - **2026-12-06, issue 7.** `get_page_uri` walks `get_post_ancestors`, which does not filter by post type, so a page whose parent is a post includes that post's slug. Page permalinks load `post_type = page` only. The fixture parents are pages. Confirm whether ancestors of another type should be loaded.
+
+- **2026-12-06, issue 8.** The issue text says avatar URLs use the MD5 of the lowercased email. WordPress 6.8 `get_avatar_data` and `fixtures/wp-6.8/rest/users.json` use SHA-256 of `strtolower(trim(email))` and `https://secure.gravatar.com/avatar/{hash}?s={size}&d=mm&r=g`. This server follows the golden file. Confirm SHA-256 stays.
+
+- **2026-12-06, issue 8.** `context=edit` is refused when the caller cannot `list_users` (collection) or `edit_user` (item). When the caller is allowed, the body is still the view shape: no `username`, `email`, `roles`, `capabilities`, `first_name`, `last_name`, `nickname`, `registered_date`, or `extra_capabilities`. `GET /wp/v2/users/me` is a later issue. Confirm those edit-context fields wait for it.
+
+- **2026-12-06, issue 8.** `capabilities` is rejected for callers who cannot `list_users`. For a caller who can, the parameter is ignored: `capability__in` maps each capability through the role definitions, which this route does not do yet. Confirm that can wait.

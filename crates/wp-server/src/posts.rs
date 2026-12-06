@@ -96,6 +96,9 @@ async fn dispatch(state: &AppState, path: &str, query: &str, headers: &HeaderMap
     if let Some(response) = crate::terms::try_dispatch(state, path, query, headers).await {
         return response;
     }
+    if let Some(response) = crate::users::try_dispatch(state, path, query, headers).await {
+        return response;
+    }
     let Some((kind, rest)) = post_route(path) else {
         return fail(&state.site.home, no_route(), None);
     };
@@ -910,7 +913,7 @@ fn collection_allow(kind: PostKind, principal: &crate::auth::Principal) -> &'sta
     }
 }
 
-fn collection_link(
+pub(crate) fn collection_link(
     home: &str,
     rest_base: &str,
     pairs: &[(String, String)],
