@@ -3,6 +3,8 @@
 //! Behaviour here must match WordPress core (see `reference/spec/`). When it does not,
 //! the WordPress source is right and this crate is wrong.
 
+pub mod php;
+
 /// The WordPress release whose behaviour this project reproduces.
 pub const WP_COMPAT_VERSION: &str = "6.8";
 
