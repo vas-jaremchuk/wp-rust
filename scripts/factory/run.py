@@ -264,7 +264,7 @@ def wait_ci(pr_number):
 
 
 def touches_protected(pr_number):
-    files = run(["gh", "pr", "diff", str(pr_number), "--name-only"]).stdout.split()
+    files = run(["git", "diff", "--name-only", "origin/main...HEAD"]).stdout.split()
     return [f for f in files if f.startswith(PROTECTED) or f in PROTECTED]
 
 
