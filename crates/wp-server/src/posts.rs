@@ -100,6 +100,12 @@ async fn dispatch(state: &AppState, path: &str, query: &str, headers: &HeaderMap
     if let Some(response) = crate::users::try_dispatch(state, path, query, headers).await {
         return response;
     }
+    if let Some(response) = crate::media::try_dispatch(state, path, query, headers).await {
+        return response;
+    }
+    if let Some(response) = crate::comments::try_dispatch(state, path, query, headers).await {
+        return response;
+    }
     let Some((kind, rest)) = post_route(path) else {
         return fail(&state.site.home, no_route(), None);
     };
@@ -298,40 +304,41 @@ async fn collection(
         show_on_front: &front.show_on_front,
         page_on_front: front.page_on_front,
     };
-    let posts: Vec<Value> = listed
-        .posts
-        .iter()
-        .filter(|post| {
-            // `edit` context keeps posts the user can update. Other contexts
-            // keep posts they can read (`check_read_permission`).
-            if parsed.context == Context::Edit {
-                can_edit(
-                    kind,
-                    principal.id,
-                    &principal.caps,
-                    post.author,
-                    &post.status,
-                )
-            } else {
-                can_read(
-                    kind,
-                    principal.id,
-                    &principal.caps,
-                    post.author,
-                    &post.status,
-                )
-            }
-        })
-        .map(|post| {
-            document(
-                post,
-                terms.get(&post.id),
-                meta.get(&post.id),
-                revisions.get(&post.id).copied(),
-                &view,
+    let embed = query::embed_request(query);
+    let mut posts = Vec::new();
+    for post in listed.posts.iter().filter(|post| {
+        // `edit` context keeps posts the user can update. Other contexts
+        // keep posts they can read (`check_read_permission`).
+        if parsed.context == Context::Edit {
+            can_edit(
+                kind,
+                principal.id,
+                &principal.caps,
+                post.author,
+                &post.status,
             )
-        })
-        .collect();
+        } else {
+            can_read(
+                kind,
+                principal.id,
+                &principal.caps,
+                post.author,
+                &post.status,
+            )
+        }
+    }) {
+        let mut body = document(
+            post,
+            terms.get(&post.id),
+            meta.get(&post.id),
+            revisions.get(&post.id).copied(),
+            &view,
+        );
+        if let Err(err) = apply_embeds(state, &mut body, &embed, &principal, post.id).await {
+            return fail(&home, err, Some(collection_allow(kind, &principal)));
+        }
+        posts.push(body);
+    }
     let mut extra = vec![
         ("X-WP-Total", listed.total.to_string()),
         ("X-WP-TotalPages", max_pages.to_string()),
@@ -481,13 +488,24 @@ async fn item(
         show_on_front: &front.show_on_front,
         page_on_front: front.page_on_front,
     };
-    let body = document(
+    let mut body = document(
         &post,
         terms.get(&post.id),
         meta.get(&post.id),
         revisions.get(&post.id).copied(),
         &view,
     );
+    if let Err(err) = apply_embeds(
+        state,
+        &mut body,
+        &query::embed_request(query),
+        &principal,
+        post.id,
+    )
+    .await
+    {
+        return fail(&home, err, None);
+    }
     let link = permalink(&view, &post);
     respond(
         StatusCode::OK,
@@ -650,6 +668,8 @@ fn list_query(
             .map(i64::saturating_abs)
             .collect(),
         menu_order: parsed.menu_order.map(i64::saturating_abs),
+        mime_type: None,
+        media_type: None,
         before: parsed.before.clone(),
         after: parsed.after.clone(),
         order_desc: parsed.order_desc,
@@ -934,6 +954,190 @@ fn links(
         object.remove("author");
     }
     body
+}
+
+/// Fill `_embedded` from embeddable `_links` when `_embed` was requested.
+///
+/// Targets that 404 or are forbidden become the error object inside the
+/// array. A database error fails the outer request. Embedded resources are
+/// `context=embed` and do not nest another `_embedded`.
+async fn apply_embeds(
+    state: &AppState,
+    body: &mut Value,
+    spec: &query::EmbedRequest,
+    principal: &crate::auth::Principal,
+    post_id: i64,
+) -> Result<(), RestError> {
+    if matches!(spec, query::EmbedRequest::Off) {
+        return Ok(());
+    }
+    let Some(links) = body.get("_links").cloned() else {
+        return Ok(());
+    };
+    let mut embedded = Map::new();
+    if query::wants_embed(spec, "author")
+        && link_embeddable(&links, "author")
+        && let Some(id) = trailing_id(&links, "author")
+    {
+        let user = crate::users::embed_user(state, id, principal).await?;
+        embedded.insert("author".to_string(), json!([user]));
+    }
+    if query::wants_embed(spec, "replies") && link_embeddable(&links, "replies") {
+        let replies = crate::comments::embed_for_post(state, post_id, principal).await?;
+        embedded.insert("replies".to_string(), json!([replies]));
+    }
+    if query::wants_embed(spec, "wp:featuredmedia")
+        && link_embeddable(&links, "wp:featuredmedia")
+        && let Some(id) = trailing_id(&links, "wp:featuredmedia")
+    {
+        let media = crate::media::embed_media(state, id, principal).await?;
+        embedded.insert("wp:featuredmedia".to_string(), json!([media]));
+    }
+    if query::wants_embed(spec, "wp:term")
+        && let Some(terms) = links.get("wp:term").and_then(Value::as_array)
+    {
+        let mut groups = Vec::new();
+        for term in terms {
+            if term.get("embeddable").and_then(Value::as_bool) != Some(true) {
+                continue;
+            }
+            let taxonomy = term.get("taxonomy").and_then(Value::as_str).unwrap_or("");
+            let items = crate::terms::embed_for_post(state, taxonomy, post_id, principal).await?;
+            groups.push(Value::Array(items));
+        }
+        if !groups.is_empty() {
+            embedded.insert("wp:term".to_string(), Value::Array(groups));
+        }
+    }
+    if query::wants_embed(spec, "up")
+        && link_embeddable(&links, "up")
+        && let Some(id) = trailing_id(&links, "up")
+    {
+        let parent = embed_up(state, id, principal).await?;
+        embedded.insert("up".to_string(), json!([parent]));
+    }
+    if let Some(object) = body.as_object_mut() {
+        object.insert(
+            "_embedded".to_string(),
+            if embedded.is_empty() {
+                json!([])
+            } else {
+                Value::Object(embedded)
+            },
+        );
+    }
+    Ok(())
+}
+
+fn link_embeddable(links: &Value, relation: &str) -> bool {
+    links
+        .get(relation)
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.get("embeddable").and_then(Value::as_bool) == Some(true))
+        })
+}
+
+fn trailing_id(links: &Value, relation: &str) -> Option<i64> {
+    let href = links
+        .get(relation)?
+        .as_array()?
+        .iter()
+        .find(|item| item.get("embeddable").and_then(Value::as_bool) == Some(true))?
+        .get("href")?
+        .as_str()?;
+    let id = href.split('?').next()?.rsplit('/').next()?;
+    id.parse().ok()
+}
+
+/// Parent post or page in `context=embed`, or the error WordPress would embed.
+async fn embed_up(
+    state: &AppState,
+    id: i64,
+    principal: &crate::auth::Principal,
+) -> Result<Value, RestError> {
+    let Some(db) = &state.db else {
+        return Err(database_unavailable());
+    };
+    let post = db.post_by_id(id).await.map_err(database_error)?;
+    let Some(post) = post else {
+        return Ok(invalid_id().body());
+    };
+    let kind = match post.post_type.as_str() {
+        "page" => PostKind::Page,
+        "post" => PostKind::Post,
+        _ => return Ok(invalid_id().body()),
+    };
+    if !can_read(
+        kind,
+        principal.id,
+        &principal.caps,
+        post.author,
+        &post.status,
+    ) {
+        return Ok(RestError::new(
+            "rest_forbidden",
+            "Sorry, you are not allowed to do that.",
+            if principal.logged_in() {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::UNAUTHORIZED
+            },
+        )
+        .body());
+    }
+    let terms = if kind.supports_taxonomies() {
+        db.terms_for_posts(&[post.id])
+            .await
+            .map_err(database_error)?
+    } else {
+        BTreeMap::new()
+    };
+    let meta = db
+        .meta_for_posts(&[post.id])
+        .await
+        .map_err(database_error)?;
+    let revisions = db.revision_info(&[post.id]).await.map_err(database_error)?;
+    let sticky = if kind.supports_sticky() {
+        sticky_ids(
+            db.option("sticky_posts")
+                .await
+                .map_err(database_error)?
+                .as_deref(),
+        )
+    } else {
+        Vec::new()
+    };
+    let structure = db
+        .option("permalink_structure")
+        .await
+        .map_err(database_error)?
+        .unwrap_or_default();
+    let front = load_front_page(db, kind).await.map_err(database_error)?;
+    let parents = load_parents(db, kind).await.map_err(database_error)?;
+    let view = View {
+        home: &state.site.home,
+        structure: &structure,
+        user_id: principal.id,
+        caps: &principal.caps,
+        context: Context::Embed,
+        password: None,
+        fields: None,
+        sticky: &sticky,
+        kind,
+        parents: &parents,
+        show_on_front: &front.show_on_front,
+        page_on_front: front.page_on_front,
+    };
+    Ok(document(
+        &post,
+        terms.get(&post.id),
+        meta.get(&post.id),
+        revisions.get(&post.id).copied(),
+        &view,
+    ))
 }
 
 fn item_methods(

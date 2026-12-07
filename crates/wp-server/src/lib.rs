@@ -1,7 +1,9 @@
 //! HTTP layer. Routes follow WordPress URLs so existing clients keep working.
 
 mod auth;
+mod comments;
 mod error;
+mod media;
 mod posts;
 mod query;
 mod terms;
@@ -56,6 +58,14 @@ pub fn app(state: AppState) -> Router {
         .route("/wp-json/wp/v2/users/me/", get(users::current_user))
         .route("/wp-json/wp/v2/users/{id}", get(users::get_user))
         .route("/wp-json/wp/v2/users/{id}/", get(users::get_user))
+        .route("/wp-json/wp/v2/media", get(media::list_media))
+        .route("/wp-json/wp/v2/media/", get(media::list_media))
+        .route("/wp-json/wp/v2/media/{id}", get(media::get_media))
+        .route("/wp-json/wp/v2/media/{id}/", get(media::get_media))
+        .route("/wp-json/wp/v2/comments", get(comments::list_comments))
+        .route("/wp-json/wp/v2/comments/", get(comments::list_comments))
+        .route("/wp-json/wp/v2/comments/{id}", get(comments::get_comment))
+        .route("/wp-json/wp/v2/comments/{id}/", get(comments::get_comment))
         .route("/", get(posts::rest_route))
         .route("/index.php", get(posts::rest_route))
         .layer(middleware::from_fn(attach_client_ip))

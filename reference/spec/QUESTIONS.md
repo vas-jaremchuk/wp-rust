@@ -63,3 +63,21 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-06, issue 9.** A malformed `Authorization: Basic` value is `incorrect_password` before `using_application_passwords` is consulted. WordPress checks `wp_is_application_passwords_available()` first and would ignore the header when the option is off. The fixture has the option on. Confirm the 401 stays.
 
 - **2026-12-06, issue 9.** The issue 8 note that `context=edit` user bodies stay in the view shape is superseded here. `context=edit` and `GET /wp/v2/users/me` now include `username`, `email`, `first_name`, `last_name`, `nickname`, `locale`, `registered_date`, `roles`, `capabilities`, and `extra_capabilities`.
+
+- **2026-12-07, issue 10.** The issue 5 note that `_embed` waits is superseded. `GET /wp/v2/posts` and `GET /wp/v2/pages` embed `author`, `replies`, `wp:featuredmedia`, `wp:term`, and `up` when `_embed` is set. Embedded resources use `context=embed` and do not nest another `_embedded`. A missing or forbidden target is the error object inside the array.
+
+- **2026-12-07, issue 10.** Attachment `description.rendered` is `prepend_attachment` plus `wpautop`. The image tag uses the fixture attribute order (`loading`, `decoding`, dimensions, `src`, `class`, `alt`) and does not add `srcset`. `caption.rendered` and comment `content.rendered` are `wpautop` only, the same reduced filter list as issue 5. Confirm that stays until a later issue needs `wp_filter_content_tags`.
+
+- **2026-12-07, issue 10.** `get_attachment_link` stays a pretty permalink when `wp_attachment_pages_enabled` is `0`. WordPress 6.8 does not replace the REST `link` with the file URL. Confirm that.
+
+- **2026-12-07, issue 10.** `context=edit` on media adds raw `title`, `caption`, and `description`. `missing_image_sizes` is omitted because image sizes are not registered. Comment `context=edit` adds `content.raw`, `author_email`, `author_ip`, and `author_user_agent` when the caller has `moderate_comments`. Confirm the image-size field can wait.
+
+- **2026-12-07, issue 10.** Anonymous `author`, `author_exclude`, `author_email`, a non-`comment` `type`, and a non-`approve` `status` are 401 `rest_forbidden_param`. WordPress requires `edit_posts` for those filters. The issue text lists `author` as a filter; this server still refuses it for anonymous callers. Confirm that.
+
+- **2026-12-07, issue 10.** A comment on a nested page uses `page_permalink` with no ancestor slugs. The fixture comments are on posts. Confirm ancestor slugs should be loaded when a comment's post is a page.
+
+- **2026-12-07, issue 10.** Comment `password` is ignored. The fixture comments are not on password-protected posts. Confirm a password check can wait.
+
+- **2026-12-07, issue 10.** Media query parameters not implemented: `author_exclude`, `modified_after`, `modified_before`, `search_columns`, and `search_semantics`. Unknown parameters are ignored. Media `search` does not include the attached filename (`wp_allow_query_attachment_by_filename`). `mime_type` is an exact match even when it is not in `get_allowed_mime_types` (WordPress ignores those). Confirm those can wait.
+
+- **2026-12-07, issue 10.** An unapproved comment is readable by its `user_id` and by `moderate_comments`. WordPress `check_read_permission` also allows `edit_comment` (`edit_post` on the comment's post). The issue invariant names only `moderate_comments`, so `edit_comment` is not granted. Confirm that stays.

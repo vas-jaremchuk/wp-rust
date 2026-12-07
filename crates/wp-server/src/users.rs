@@ -522,6 +522,37 @@ fn document(
     body
 }
 
+/// User object in `context=embed`, or the error WordPress would embed.
+pub(crate) async fn embed_user(
+    state: &AppState,
+    id: i64,
+    principal: &crate::auth::Principal,
+) -> Result<Value, RestError> {
+    let Some(db) = &state.db else {
+        return Err(posts::database_unavailable());
+    };
+    let user = match db.public_user(id).await {
+        Ok(Some(user)) => user,
+        Ok(None) => return Ok(invalid_id().body()),
+        Err(err) => return Err(database_error(err)),
+    };
+    let published = user_is_counted(db, &principal.caps, id).await?;
+    if let Some(reason) = view_denied(principal, id, published, Context::Embed) {
+        return Ok(reason.error(principal.logged_in()).body());
+    }
+    let options = load_options(db).await?;
+    let methods = self_methods(principal, id, published);
+    Ok(document(
+        &user,
+        &options,
+        &state.site.home,
+        Context::Embed,
+        None,
+        methods,
+        None,
+    ))
+}
+
 fn avatar_urls(hash: &str, default: Option<&str>, rating: Option<&str>) -> Value {
     let mut urls = serde_json::Map::new();
     for size in AVATAR_SIZES {

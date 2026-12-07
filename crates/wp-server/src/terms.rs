@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use wp_core::post::can_read_post;
 use wp_core::term::{TermLink, term_link};
-use wp_db::{TermListQuery, TermParents, TermRow};
+use wp_db::{TermListQuery, TermOrder, TermParents, TermRow};
 
 const EMBED_FIELDS: &[&str] = &["id", "link", "name", "slug", "taxonomy", "_links"];
 
@@ -101,6 +101,64 @@ pub async fn get_tag(
         request.headers(),
     )
     .await
+}
+
+/// Terms assigned to a post, in `context=embed`.
+pub(crate) async fn embed_for_post(
+    state: &AppState,
+    taxonomy_name: &str,
+    post_id: i64,
+    principal: &crate::auth::Principal,
+) -> Result<Vec<Value>, RestError> {
+    let Some(taxonomy) = taxonomy_by_name(taxonomy_name) else {
+        return Ok(Vec::new());
+    };
+    let Some(db) = &state.db else {
+        return Err(posts::database_unavailable());
+    };
+    let listed = db
+        .list_terms(&TermListQuery {
+            taxonomy: taxonomy.name().to_string(),
+            search: String::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            slugs: Vec::new(),
+            hide_empty: true,
+            parent: None,
+            post: Some(post_id),
+            order_desc: false,
+            orderby: TermOrder::Name,
+            offset: 0,
+            limit: 10,
+            hierarchical: taxonomy.hierarchical(),
+        })
+        .await
+        .map_err(database_error)?;
+    let parents = load_parents(db, taxonomy, &listed.terms).await?;
+    let bases = link_bases(db).await?;
+    let view = View {
+        home: &state.site.home,
+        structure: &bases.structure,
+        category_base: &bases.category_base,
+        tag_base: &bases.tag_base,
+        parents: &parents,
+        can_modify: can_edit_terms(&principal.caps),
+        context: Context::Embed,
+        fields: None,
+    };
+    Ok(listed
+        .terms
+        .iter()
+        .map(|term| document(term, taxonomy, &view))
+        .collect())
+}
+
+fn taxonomy_by_name(name: &str) -> Option<Taxonomy> {
+    match name {
+        "category" => Some(Taxonomy::Category),
+        "post_tag" => Some(Taxonomy::Tag),
+        _ => None,
+    }
 }
 
 /// `?rest_route=/wp/v2/categories` and `/wp/v2/tags`. [`None`] when `path` is
