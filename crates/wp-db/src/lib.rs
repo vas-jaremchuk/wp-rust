@@ -4,17 +4,22 @@
 //! prefix matched `[A-Za-z0-9_]+` when configuration was loaded. Values from
 //! callers are bound parameters.
 
+mod comments;
 mod config;
 mod error;
 mod posts;
 mod terms;
 mod users;
 
+pub use comments::{
+    CommentList, CommentListQuery, CommentOrder, CommentRow, CommentTarget, approved_values,
+    comment_status_name,
+};
 pub use config::{Config, TablePrefix};
 pub use error::Error;
 pub use posts::{
-    PostList, PostListQuery, PostMeta, PostOrder, PostParents, PostRow, PostTerms, RevisionInfo,
-    TermRecord,
+    AttachmentFile, PostList, PostListQuery, PostMeta, PostOrder, PostParents, PostRow, PostTerms,
+    RevisionInfo, TermRecord,
 };
 pub use terms::{TermList, TermListQuery, TermOrder, TermParents, TermRow};
 pub use users::{
