@@ -8,7 +8,7 @@ use wp_core::caps::Capabilities;
 use wp_core::post::{PostKind, rfc3339_to_site_local, status_forbidden_for};
 use wp_core::term::sanitize_title;
 use wp_core::user::REST_POST_TYPES;
-use wp_db::{PostOrder, TermOrder, UserOrder};
+use wp_db::{CommentOrder, PostOrder, TermOrder, UserOrder};
 
 const TERM_ORDERBY: &[&str] = &[
     "id",
@@ -66,6 +66,44 @@ pub enum Context {
     View,
     Embed,
     Edit,
+}
+
+/// `_embed` as `rest_parse_embed_param` reads it.
+///
+/// A missing parameter is [`Off`]. An empty value, `0`, `1`, or `true` embeds
+/// every embeddable relation. Any other value is a list of link relations.
+/// PHP treats `""` and `"0"` as empty, so both mean embed everything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmbedRequest {
+    Off,
+    All,
+    Only(Vec<String>),
+}
+
+pub fn embed_request(query: &str) -> EmbedRequest {
+    let pairs = query_pairs(query);
+    match last(&pairs, "_embed") {
+        None => EmbedRequest::Off,
+        Some(value) if value.is_empty() || value == "0" || value == "1" || value == "true" => {
+            EmbedRequest::All
+        }
+        Some(value) => {
+            let rels = split_list(value);
+            if rels.is_empty() {
+                EmbedRequest::All
+            } else {
+                EmbedRequest::Only(rels)
+            }
+        }
+    }
+}
+
+pub fn wants_embed(request: &EmbedRequest, relation: &str) -> bool {
+    match request {
+        EmbedRequest::Off => false,
+        EmbedRequest::All => true,
+        EmbedRequest::Only(relations) => relations.iter().any(|name| name == relation),
+    }
 }
 
 /// Validated `GET /wp/v2/posts` parameters, plus the original pairs for `Link`.
@@ -313,6 +351,314 @@ pub fn parse_item(query: &str) -> Result<ItemQuery, RestError> {
         context,
         password: last(&pairs, "password").map(str::to_string),
         fields: field_list(&pairs),
+    })
+}
+
+const MEDIA_STATUSES: &[&str] = &["inherit", "private", "trash"];
+const MEDIA_TYPES: &[&str] = &["image", "video", "text", "application", "audio"];
+
+/// Validated `GET /wp/v2/media` parameters.
+///
+/// The default status is `inherit`. `parent` is accepted even though
+/// attachments are not hierarchical. Registration order follows the media
+/// collection schema for the parameters this route implements.
+#[derive(Debug, Clone)]
+pub struct MediaCollectionQuery {
+    pub context: Context,
+    pub page: i64,
+    pub per_page: i64,
+    pub search: String,
+    pub search_terms: Vec<String>,
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub authors: Vec<i64>,
+    pub exclude: Vec<i64>,
+    pub include: Vec<i64>,
+    pub offset: Option<i64>,
+    pub order_desc: bool,
+    pub orderby: PostOrder,
+    pub parents: Vec<i64>,
+    pub parent_exclude: Vec<i64>,
+    pub slugs: Vec<String>,
+    pub statuses: Vec<String>,
+    pub media_type: Option<String>,
+    pub mime_type: Option<String>,
+    pub fields: Option<Vec<String>>,
+    pub pairs: Vec<(String, String)>,
+}
+
+pub fn parse_media_collection(
+    query: &str,
+    caps: &Capabilities,
+    logged_in: bool,
+    site_offset_seconds: i32,
+) -> Result<MediaCollectionQuery, RestError> {
+    let pairs = query_pairs(query);
+    let mut errors = Vec::new();
+    let context = optional_enum(&pairs, "context", &["view", "embed", "edit"], &mut errors)
+        .map(|value| match value.as_str() {
+            "embed" => Context::Embed,
+            "edit" => Context::Edit,
+            _ => Context::View,
+        })
+        .unwrap_or(Context::View);
+    let page = match optional_integer(&pairs, "page", &mut errors) {
+        Some(value) if value < 1 => {
+            errors.push(minimum_error("page", 1));
+            1
+        }
+        Some(value) => value,
+        None => 1,
+    };
+    let per_page = match optional_integer(&pairs, "per_page", &mut errors) {
+        Some(value) if !(1..=100).contains(&value) => {
+            errors.push(between_error("per_page", 1, 100));
+            10
+        }
+        Some(value) => value,
+        None => 10,
+    };
+    let search = last(&pairs, "search").unwrap_or("").to_string();
+    let after = optional_datetime(&pairs, "after", site_offset_seconds, &mut errors);
+    let authors = optional_id_list(&pairs, "author", &mut errors);
+    let before = optional_datetime(&pairs, "before", site_offset_seconds, &mut errors);
+    let exclude = optional_id_list(&pairs, "exclude", &mut errors);
+    let include = optional_id_list(&pairs, "include", &mut errors);
+    let offset = optional_integer(&pairs, "offset", &mut errors);
+    let order = optional_enum(&pairs, "order", &["asc", "desc"], &mut errors);
+    let order_desc = order.as_deref() != Some("asc");
+    let orderby_name = optional_enum(&pairs, "orderby", ORDERBY, &mut errors);
+    let orderby = match orderby_name.as_deref() {
+        Some("id") => PostOrder::Id,
+        Some("include") => PostOrder::Include,
+        Some("slug") => PostOrder::Slug,
+        Some("include_slugs") => PostOrder::IncludeSlugs,
+        Some("title") => PostOrder::Title,
+        Some("modified") => PostOrder::Modified,
+        Some("author") => PostOrder::Author,
+        Some("parent") => PostOrder::Parent,
+        Some("relevance") => PostOrder::Relevance,
+        Some("date") | None => PostOrder::Date,
+        _ => PostOrder::Date,
+    };
+    let parents = optional_id_list(&pairs, "parent", &mut errors);
+    let parent_exclude = optional_id_list(&pairs, "parent_exclude", &mut errors);
+    let slugs = optional_list(&pairs, "slug");
+    let statuses = {
+        let listed = optional_list(&pairs, "status");
+        if listed.is_empty() && last(&pairs, "status").is_none() && !has_bracket(&pairs, "status") {
+            vec!["inherit".to_string()]
+        } else {
+            for (index, status) in listed.iter().enumerate() {
+                if !MEDIA_STATUSES.contains(&status.as_str()) {
+                    errors.push(ParamError {
+                        name: "status".to_string(),
+                        code: "rest_not_in_enum",
+                        message: format!(
+                            "status[{index}] is not one of {}.",
+                            MEDIA_STATUSES.join(", ")
+                        ),
+                        data: serde_json::Value::Null,
+                    });
+                    break;
+                }
+            }
+            listed
+        }
+    };
+    let media_type = match last(&pairs, "media_type") {
+        Some(value) if MEDIA_TYPES.contains(&value) => Some(value.to_string()),
+        Some(_) => {
+            errors.push(ParamError {
+                name: "media_type".to_string(),
+                code: "rest_not_in_enum",
+                message: format!("media_type is not one of {}.", MEDIA_TYPES.join(", ")),
+                data: serde_json::Value::Null,
+            });
+            None
+        }
+        None => None,
+    };
+    let mime_type = last(&pairs, "mime_type").map(str::to_string);
+
+    if !errors.is_empty() {
+        return Err(RestError::invalid_params(errors));
+    }
+    if statuses
+        .iter()
+        .any(|status| media_status_forbidden(status, caps))
+    {
+        let code = if logged_in { 403 } else { 401 };
+        return Err(RestError::invalid_params(vec![ParamError {
+            name: "status".to_string(),
+            code: "rest_forbidden_status",
+            message: "Status is forbidden.".to_string(),
+            data: serde_json::json!({ "status": code }),
+        }]));
+    }
+    Ok(MediaCollectionQuery {
+        context,
+        page,
+        per_page,
+        search_terms: search.split_whitespace().map(str::to_string).collect(),
+        search,
+        after,
+        before,
+        authors,
+        exclude,
+        include,
+        offset,
+        order_desc,
+        orderby,
+        parents,
+        parent_exclude,
+        slugs,
+        statuses,
+        media_type,
+        mime_type,
+        fields: field_list(&pairs),
+        pairs,
+    })
+}
+
+/// `inherit` is the public attachment status. `private` also allows
+/// `read_private_posts`. Anything else needs `edit_posts`.
+fn media_status_forbidden(status: &str, caps: &Capabilities) -> bool {
+    if status == "inherit" {
+        false
+    } else {
+        status_forbidden_for(status, caps, PostKind::Post)
+    }
+}
+
+const COMMENT_ORDERBY: &[&str] = &[
+    "date", "date_gmt", "id", "include", "post", "parent", "type",
+];
+
+/// Validated `GET /wp/v2/comments` parameters.
+///
+/// `author`, `author_exclude`, `author_email`, a non-default `status`, and a
+/// non-default `type` are parsed here and rejected later when the caller
+/// cannot `edit_posts`.
+#[derive(Debug, Clone)]
+pub struct CommentCollectionQuery {
+    pub context: Context,
+    pub page: i64,
+    pub per_page: i64,
+    pub search: String,
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub authors: Vec<i64>,
+    pub author_exclude: Vec<i64>,
+    pub author_email: Option<String>,
+    pub exclude: Vec<i64>,
+    pub include: Vec<i64>,
+    pub offset: Option<i64>,
+    pub order_desc: bool,
+    pub orderby: CommentOrder,
+    pub parents: Vec<i64>,
+    pub parent_exclude: Vec<i64>,
+    pub posts: Vec<i64>,
+    pub status: String,
+    pub kind: String,
+    pub fields: Option<Vec<String>>,
+    pub pairs: Vec<(String, String)>,
+}
+
+pub fn parse_comment_collection(
+    query: &str,
+    site_offset_seconds: i32,
+) -> Result<CommentCollectionQuery, RestError> {
+    let pairs = query_pairs(query);
+    let mut errors = Vec::new();
+    let context = optional_enum(&pairs, "context", &["view", "embed", "edit"], &mut errors)
+        .map(|value| match value.as_str() {
+            "embed" => Context::Embed,
+            "edit" => Context::Edit,
+            _ => Context::View,
+        })
+        .unwrap_or(Context::View);
+    let page = match optional_integer(&pairs, "page", &mut errors) {
+        Some(value) if value < 1 => {
+            errors.push(minimum_error("page", 1));
+            1
+        }
+        Some(value) => value,
+        None => 1,
+    };
+    let per_page = match optional_integer(&pairs, "per_page", &mut errors) {
+        Some(value) if !(1..=100).contains(&value) => {
+            errors.push(between_error("per_page", 1, 100));
+            10
+        }
+        Some(value) => value,
+        None => 10,
+    };
+    let search = last(&pairs, "search").unwrap_or("").to_string();
+    let after = optional_datetime(&pairs, "after", site_offset_seconds, &mut errors);
+    let authors = optional_id_list(&pairs, "author", &mut errors);
+    let author_exclude = optional_id_list(&pairs, "author_exclude", &mut errors);
+    let author_email = match last(&pairs, "author_email") {
+        Some("") => None,
+        Some(value) if wp_core::user::is_email(value) => Some(value.to_string()),
+        Some(_) => {
+            errors.push(ParamError {
+                name: "author_email".to_string(),
+                code: "rest_invalid_email",
+                message: "author_email is not a valid email address.".to_string(),
+                data: serde_json::Value::Null,
+            });
+            None
+        }
+        None => None,
+    };
+    let before = optional_datetime(&pairs, "before", site_offset_seconds, &mut errors);
+    let exclude = optional_id_list(&pairs, "exclude", &mut errors);
+    let include = optional_id_list(&pairs, "include", &mut errors);
+    let offset = optional_integer(&pairs, "offset", &mut errors);
+    let order = optional_enum(&pairs, "order", &["asc", "desc"], &mut errors);
+    let order_desc = order.as_deref() != Some("asc");
+    let orderby_name = optional_enum(&pairs, "orderby", COMMENT_ORDERBY, &mut errors);
+    let orderby = match orderby_name.as_deref() {
+        Some("date") => CommentOrder::Date,
+        Some("id") => CommentOrder::Id,
+        Some("include") => CommentOrder::Include,
+        Some("post") => CommentOrder::Post,
+        Some("parent") => CommentOrder::Parent,
+        Some("type") => CommentOrder::Type,
+        Some("date_gmt") | None => CommentOrder::DateGmt,
+        _ => CommentOrder::DateGmt,
+    };
+    let parents = optional_id_list(&pairs, "parent", &mut errors);
+    let parent_exclude = optional_id_list(&pairs, "parent_exclude", &mut errors);
+    let posts = optional_id_list(&pairs, "post", &mut errors);
+    let status = last(&pairs, "status").unwrap_or("approve").to_string();
+    let kind = last(&pairs, "type").unwrap_or("comment").to_string();
+    if !errors.is_empty() {
+        return Err(RestError::invalid_params(errors));
+    }
+    Ok(CommentCollectionQuery {
+        context,
+        page,
+        per_page,
+        search,
+        after,
+        before,
+        authors,
+        author_exclude,
+        author_email,
+        exclude,
+        include,
+        offset,
+        order_desc,
+        orderby,
+        parents,
+        parent_exclude,
+        posts,
+        status,
+        kind,
+        fields: field_list(&pairs),
+        pairs,
     })
 }
 

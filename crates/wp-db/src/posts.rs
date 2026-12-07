@@ -31,6 +31,15 @@ pub struct PostRow {
     pub menu_order: i64,
     pub guid: String,
     pub post_type: String,
+    pub mime_type: String,
+}
+
+/// Attachment file meta the media route reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AttachmentFile {
+    pub path: String,
+    pub metadata: String,
+    pub alt: String,
 }
 
 /// How a collection is ordered. The variant is a fixed column, never raw SQL.
@@ -75,6 +84,10 @@ pub struct PostListQuery {
     pub parent_exclude: Vec<i64>,
     /// Set only when the client sent `menu_order`, including `0`.
     pub menu_order: Option<i64>,
+    /// Exact `post_mime_type`, for `GET /wp/v2/media`.
+    pub mime_type: Option<String>,
+    /// MIME type prefix (`image` matches `image/%`).
+    pub media_type: Option<String>,
     pub before: Option<String>,
     pub after: Option<String>,
     pub order_desc: bool,
@@ -271,6 +284,42 @@ impl Db {
         Ok(grouped)
     }
 
+    /// `_wp_attached_file`, `_wp_attachment_metadata`, and alt text.
+    /// The first row for each key wins.
+    pub async fn attachment_files(
+        &self,
+        ids: &[i64],
+    ) -> Result<BTreeMap<i64, AttachmentFile>, Error> {
+        let mut grouped = BTreeMap::new();
+        if ids.is_empty() {
+            return Ok(grouped);
+        }
+        let meta = self.table_name("postmeta");
+        let marks = placeholders(ids.len());
+        let sql = format!(
+            "SELECT CAST(post_id AS SIGNED) AS post_id, meta_key, meta_value \
+             FROM {meta} \
+             WHERE post_id IN ({marks}) \
+             AND meta_key IN ('_wp_attached_file', '_wp_attachment_metadata', '_wp_attachment_image_alt') \
+             ORDER BY meta_id ASC"
+        );
+        let binds: Vec<Bind> = ids.iter().copied().map(Bind::I64).collect();
+        let rows = bind_all(&sql, &binds).fetch_all(&self.pool).await?;
+        for row in rows {
+            let post_id: i64 = row.try_get("post_id")?;
+            let key: String = row.try_get("meta_key")?;
+            let value: String = row.try_get("meta_value")?;
+            let entry = grouped.entry(post_id).or_default();
+            match key.as_str() {
+                "_wp_attached_file" if entry.path.is_empty() => entry.path = value,
+                "_wp_attachment_metadata" if entry.metadata.is_empty() => entry.metadata = value,
+                "_wp_attachment_image_alt" if entry.alt.is_empty() => entry.alt = value,
+                _ => {}
+            }
+        }
+        Ok(grouped)
+    }
+
     /// Revisions grouped by parent. `latest_id` is the highest revision id.
     pub async fn revision_info(&self, ids: &[i64]) -> Result<BTreeMap<i64, RevisionInfo>, Error> {
         let mut grouped = BTreeMap::new();
@@ -320,7 +369,8 @@ DATE_FORMAT(p.post_modified_gmt, '%Y-%m-%d %H:%i:%s') AS modified_gmt, \
 CAST(p.post_parent AS SIGNED) AS parent, \
 CAST(p.menu_order AS SIGNED) AS menu_order, \
 p.guid AS guid, \
-p.post_type AS post_type";
+p.post_type AS post_type, \
+p.post_mime_type AS mime_type";
 
 fn where_clause(db: &Db, query: &PostListQuery) -> (String, Vec<Bind>) {
     let relationships = db.table_name("term_relationships");
@@ -363,6 +413,14 @@ fn where_clause(db: &Db, query: &PostListQuery) -> (String, Vec<Bind>) {
     if let Some(menu_order) = query.menu_order {
         sql.push_str(" AND p.menu_order = ?");
         binds.push(Bind::I64(menu_order));
+    }
+    if let Some(mime_type) = &query.mime_type {
+        sql.push_str(" AND p.post_mime_type = ?");
+        binds.push(Bind::Text(mime_type.clone()));
+    }
+    if let Some(media_type) = &query.media_type {
+        sql.push_str(" AND p.post_mime_type LIKE ?");
+        binds.push(Bind::Text(format!("{media_type}/%")));
     }
     if !query.categories.is_empty() {
         push_term_filter(
@@ -582,6 +640,7 @@ fn read_post(row: &MySqlRow) -> Result<PostRow, Error> {
         menu_order: row.try_get("menu_order")?,
         guid: row.try_get("guid")?,
         post_type: row.try_get("post_type")?,
+        mime_type: row.try_get("mime_type")?,
     })
 }
 
@@ -610,6 +669,8 @@ mod tests {
             parents: Vec::new(),
             parent_exclude: Vec::new(),
             menu_order: None,
+            mime_type: None,
+            media_type: None,
             before: None,
             after: None,
             order_desc: true,
