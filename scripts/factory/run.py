@@ -264,7 +264,7 @@ def wait_ci(pr_number):
 
 
 def touches_protected(pr_number):
-    files = run(["gh", "pr", "diff", str(pr_number), "--name-only"]).stdout.split()
+    files = run(["git", "diff", "--name-only", "origin/main...HEAD"]).stdout.split()
     return [f for f in files if f.startswith(PROTECTED) or f in PROTECTED]
 
 
@@ -278,7 +278,15 @@ def work_issue(issue, args):
     if not args.resume:
         (ROOT / ".factory" / "summary.md").unlink(missing_ok=True)
 
-    if args.resume:
+    if args.resume and args.cont:
+        log("--continue: agent finishes the work already in the tree")
+        prompt = implement_prompt(issue) + """
+NOTE: A previous session on this issue was stopped before it finished. Its changes are
+already in the working tree (see `git status` and `git diff`). Do not start over: review
+what is there, complete the remaining acceptance items, and make all checks pass."""
+        if not call_agent(prompt, f"issue-{n}-continue"):
+            return False
+    elif args.resume:
         log("--resume: keeping the work in the tree, skipping implement")
     elif not call_agent(implement_prompt(issue), f"issue-{n}-implement"):
         return False
@@ -349,6 +357,8 @@ def main():
     ap.add_argument("--no-merge", action="store_true")
     ap.add_argument("--resume", action="store_true",
                     help="continue on the current branch with the work already in the tree")
+    ap.add_argument("--continue", dest="cont", action="store_true",
+                    help="with --resume: run the agent again to finish the work in the tree")
     args = ap.parse_args()
     load_env()
     if not os.environ.get("CURSOR_API_KEY"):

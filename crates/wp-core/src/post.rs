@@ -267,9 +267,14 @@ pub fn sample_permalink_template(
 ///
 /// `auto-draft`, `draft`, `pending`, and `future` are rewritten to `publish`
 /// before the check, so they stay pretty. `private` is pretty only when the
-/// caller can `read_post`. Everything else (`trash` included) is plain.
+/// caller can `read_post`. Other post statuses (`trash` included) are plain.
+/// A sample page URL stays pretty: `_get_page_link` uses the page structure
+/// whenever `$sample` is true.
 #[must_use]
-pub fn sample_permalink_is_plain(status: &str, can_read: bool) -> bool {
+pub fn sample_permalink_is_plain(status: &str, can_read: bool, hierarchical: bool) -> bool {
+    if hierarchical {
+        return false;
+    }
     match status {
         "auto-draft" | "draft" | "pending" | "future" | "publish" => false,
         "private" => !can_read,
@@ -277,11 +282,11 @@ pub fn sample_permalink_is_plain(status: &str, can_read: bool) -> bool {
     }
 }
 
-/// Slug `get_sample_permalink( $id, $title, '' )` stores before uniqueness.
+/// Slug `get_sample_permalink( $id, $title, '' )` starts from.
 ///
 /// The posts controller passes an empty name, so the title is sanitized. An
-/// empty result falls back to the post id. Suffixes from `wp_unique_post_slug`
-/// are not applied here.
+/// empty result falls back to the post id. The caller then runs
+/// [`unique_post_slug`] with [`sample_check_status`].
 #[must_use]
 pub fn sample_generated_slug(title: &str, id: i64) -> String {
     let slug = crate::term::sanitize_title(title);
@@ -289,6 +294,17 @@ pub fn sample_generated_slug(title: &str, id: i64) -> String {
         id.to_string()
     } else {
         slug
+    }
+}
+
+/// Status `get_sample_permalink` passes to `wp_unique_post_slug`.
+///
+/// Draft, pending, and future posts are checked as `publish`.
+#[must_use]
+pub fn sample_check_status(status: &str) -> &str {
+    match status {
+        "draft" | "pending" | "future" => "publish",
+        other => other,
     }
 }
 
@@ -300,10 +316,10 @@ pub fn block_version(content: &str) -> i64 {
 
 /// `get_permalink` for a post when the structure is `/%postname%/` or empty.
 ///
-/// Draft, pending, auto-draft, and future posts use `?p=`. A published post
-/// substitutes the tokens this crate knows. `%author%` and `%category%` are
-/// left in place when the caller has not expanded them; the fixture structure
-/// is `/%postname%/`.
+/// Draft, pending, auto-draft, future, trash, and inherit posts use `?p=`.
+/// A published post substitutes the tokens this crate knows. `%author%` and
+/// `%category%` are left in place when the caller has not expanded them; the
+/// fixture structure is `/%postname%/`.
 pub fn post_permalink(
     home: &str,
     structure: &str,
@@ -313,8 +329,10 @@ pub fn post_permalink(
     date: &str,
 ) -> String {
     let home = home.trim_end_matches('/');
-    let plain = matches!(status, "draft" | "pending" | "auto-draft" | "future")
-        || slug.is_empty()
+    let plain = matches!(
+        status,
+        "draft" | "pending" | "auto-draft" | "future" | "trash" | "inherit"
+    ) || slug.is_empty()
         || structure.is_empty();
     if plain {
         return format!("{home}/?p={id}");
@@ -802,6 +820,327 @@ fn is_time(value: &str) -> bool {
         && bytes[6..].iter().all(u8::is_ascii_digit)
 }
 
+/// Feed names `WP_Rewrite` registers. `embed` is rejected beside them.
+const FEED_SLUGS: &[&str] = &["feed", "rdf", "rss", "rss2", "atom"];
+
+/// `wp_unique_post_slug` for the built-in `post` and `page` types.
+///
+/// `taken` is true when another row already uses that slug under the caller's
+/// post type, parent, and id filter. Draft, pending, auto-draft, and revision
+/// slugs are returned unchanged. The first candidate is also rejected when it
+/// is `embed`, a feed name, a hierarchical `page`+digits slug, or a flat
+/// numeric slug that would occupy a date archive. Later `-2`, `-3`, … suffixes
+/// are checked with `taken` only, matching the WordPress loop.
+pub fn unique_post_slug(
+    slug: &str,
+    status: &str,
+    post_type: &str,
+    hierarchical: bool,
+    permalink_structure: &str,
+    current_slug: Option<&str>,
+    mut taken: impl FnMut(&str) -> bool,
+) -> String {
+    if matches!(status, "draft" | "pending" | "auto-draft")
+        || (status == "inherit" && post_type == "revision")
+    {
+        return slug.to_string();
+    }
+    let bad = bad_slug(
+        slug,
+        hierarchical,
+        permalink_structure,
+        post_type,
+        current_slug,
+    );
+    if !taken(slug) && !bad {
+        return slug.to_string();
+    }
+    let mut suffix = 2u32;
+    loop {
+        let width = suffix.to_string().len();
+        let room = 200usize.saturating_sub(width.saturating_add(1));
+        let alt = format!("{}-{suffix}", truncate_post_slug(slug, room));
+        if !taken(&alt) || suffix == 10_000 {
+            return alt;
+        }
+        suffix += 1;
+    }
+}
+
+/// `_truncate_post_slug`. Byte length, then trailing dashes are removed.
+///
+/// Percent-encoded slugs are not re-encoded. Fixture slugs are ASCII. See
+/// `reference/spec/QUESTIONS.md`.
+#[must_use]
+pub fn truncate_post_slug(slug: &str, length: usize) -> String {
+    let cut = if slug.len() > length {
+        let mut end = length.min(slug.len());
+        while !slug.is_char_boundary(end) && end > 0 {
+            end -= 1;
+        }
+        &slug[..end]
+    } else {
+        slug
+    };
+    cut.trim_end_matches('-').to_string()
+}
+
+/// `wp_add_trashed_suffix_to_post_name_for_post` without the meta write.
+#[must_use]
+pub fn trashed_post_name(slug: &str) -> String {
+    if slug.ends_with("__trashed") {
+        slug.to_string()
+    } else {
+        format!("{}__trashed", truncate_post_slug(slug, 191))
+    }
+}
+
+/// `normalize_whitespace` for the revision field comparison.
+#[must_use]
+pub fn normalize_whitespace(value: &str) -> String {
+    let trimmed =
+        value.trim_matches(|ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{000b}' | '\0'));
+    let mut newlines = String::new();
+    let mut pending_newline = false;
+    for ch in trimmed.chars() {
+        let ch = if ch == '\r' { '\n' } else { ch };
+        if ch == '\n' {
+            if !pending_newline {
+                newlines.push('\n');
+                pending_newline = true;
+            }
+        } else {
+            pending_newline = false;
+            newlines.push(ch);
+        }
+    }
+    let mut spaced = String::new();
+    let mut pending_space = false;
+    for ch in newlines.chars() {
+        if ch == ' ' || ch == '\t' {
+            if !pending_space {
+                spaced.push(' ');
+                pending_space = true;
+            }
+        } else {
+            pending_space = false;
+            spaced.push(ch);
+        }
+    }
+    spaced
+}
+
+/// True when title, content, or excerpt differ from the latest revision.
+///
+/// No stored revision means the post has changed: WordPress always writes the
+/// first one.
+#[must_use]
+pub fn revision_fields_changed(
+    latest: Option<(&str, &str, &str)>,
+    title: &str,
+    content: &str,
+    excerpt: &str,
+) -> bool {
+    let Some((old_title, old_content, old_excerpt)) = latest else {
+        return true;
+    };
+    normalize_whitespace(old_title) != normalize_whitespace(title)
+        || normalize_whitespace(old_content) != normalize_whitespace(content)
+        || normalize_whitespace(old_excerpt) != normalize_whitespace(excerpt)
+}
+
+/// `get_default_comment_status` for posts, pages, and revisions.
+///
+/// Pages are closed. Posts use `default_comment_status` or
+/// `default_ping_status`. Anything else (including `revision`) is closed.
+#[must_use]
+pub fn default_discussion_status(
+    post_type: &str,
+    ping: bool,
+    comment_option: &str,
+    ping_option: &str,
+) -> String {
+    if post_type == "page" {
+        return "closed".into();
+    }
+    if post_type == "post" {
+        let option = if ping { ping_option } else { comment_option };
+        if option.is_empty() {
+            "closed".into()
+        } else {
+            option.to_string()
+        }
+    } else {
+        "closed".into()
+    }
+}
+
+/// Statuses whose GMT date stays `0000-00-00 00:00:00` until publish.
+#[must_use]
+pub fn date_floats(status: &str) -> bool {
+    matches!(status, "draft" | "pending" | "auto-draft")
+}
+
+/// `rest_get_date_with_gmt`: `(site local, UTC)` MySQL datetimes.
+///
+/// A value with `Z` or a numeric offset is an absolute instant, shifted by
+/// `site_offset_seconds`. A zone-less `date` is site-local clock time. A
+/// zone-less `date_gmt` (`is_utc`) is a UTC clock time. The fixture PHP
+/// timezone is UTC, which matches that reading of a zone-less string.
+pub fn rest_post_dates(
+    value: &str,
+    is_utc: bool,
+    site_offset_seconds: i32,
+) -> Option<(String, String)> {
+    if is_utc && !rest_has_timezone(value) {
+        let gmt = rfc3339_to_site_local(value, 0)?;
+        let local = shift_mysql(&gmt, site_offset_seconds)?;
+        return Some((local, gmt));
+    }
+    let local = rfc3339_to_site_local(value, site_offset_seconds)?;
+    let gmt = shift_mysql(&local, -site_offset_seconds)?;
+    Some((local, gmt))
+}
+
+/// `get_gmt_from_date` for a site-local MySQL datetime.
+///
+/// `site_offset_seconds` is seconds east of UTC, the same clock
+/// [`rest_post_dates`] uses.
+#[must_use]
+pub fn site_local_to_gmt(local: &str, site_offset_seconds: i32) -> Option<String> {
+    shift_mysql(local, -site_offset_seconds)
+}
+
+/// MySQL datetime for a Unix timestamp, UTC clock.
+#[must_use]
+pub fn format_mysql_timestamp(unix: i64) -> String {
+    let (year, month, day, hour, minute, second) = civil_from_unix(unix);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
+}
+
+/// `strtotime` of a MySQL datetime treated as a UTC clock.
+#[must_use]
+pub fn mysql_unix(value: &str) -> Option<i64> {
+    let civil = parse_mysql(value)?;
+    Some(unix_from_lenient(&civil))
+}
+
+/// Publish more than a minute ahead becomes `future`, and the reverse.
+#[must_use]
+pub fn adjust_publish_status(status: &str, date_gmt: &str, now_unix: i64) -> String {
+    let Some(when) = mysql_unix(date_gmt) else {
+        return status.to_string();
+    };
+    let delta = when.saturating_sub(now_unix);
+    if status == "publish" && delta >= 60 {
+        "future".to_string()
+    } else if status == "future" && delta < 60 {
+        "publish".to_string()
+    } else {
+        status.to_string()
+    }
+}
+
+fn bad_slug(
+    slug: &str,
+    hierarchical: bool,
+    permalink_structure: &str,
+    post_type: &str,
+    current_slug: Option<&str>,
+) -> bool {
+    if FEED_SLUGS.contains(&slug) || slug == "embed" {
+        return true;
+    }
+    if hierarchical {
+        return hierarchical_slug_conflicts(slug);
+    }
+    post_type == "post"
+        && current_slug != Some(slug)
+        && conflicts_with_date_archive(slug, permalink_structure)
+}
+
+/// `(page)?\d+` with the default pagination base `page`.
+fn hierarchical_slug_conflicts(slug: &str) -> bool {
+    let digits = slug.strip_prefix("page").unwrap_or(slug);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn conflicts_with_date_archive(slug: &str, structure: &str) -> bool {
+    if slug.is_empty() || !slug.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(slug_num) = slug.parse::<i64>() else {
+        return false;
+    };
+    if slug_num == 0 {
+        return false;
+    }
+    let parts: Vec<&str> = structure
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    let Some(index) = parts.iter().position(|part| *part == "%postname%") else {
+        return false;
+    };
+    if index == 0 {
+        return true;
+    }
+    match parts[index - 1] {
+        "%year%" => slug_num < 13,
+        "%monthnum%" => slug_num < 32,
+        _ => false,
+    }
+}
+
+fn rest_has_timezone(value: &str) -> bool {
+    if value.ends_with('Z') {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    let offset = |sign_at: usize, colon: bool| -> bool {
+        let Some(sign) = bytes.get(sign_at).copied() else {
+            return false;
+        };
+        if sign != b'+' && sign != b'-' {
+            return false;
+        }
+        let hour = &bytes[sign_at + 1..sign_at + 3];
+        if hour.len() != 2 || !hour.iter().all(u8::is_ascii_digit) {
+            return false;
+        }
+        if !colon {
+            return sign_at + 3 == bytes.len();
+        }
+        bytes.get(sign_at + 3) == Some(&b':')
+            && bytes
+                .get(sign_at + 4..sign_at + 6)
+                .is_some_and(|minutes| minutes.iter().all(u8::is_ascii_digit))
+            && sign_at + 6 == bytes.len()
+    };
+    bytes
+        .len()
+        .checked_sub(3)
+        .is_some_and(|sign_at| offset(sign_at, false))
+        || bytes
+            .len()
+            .checked_sub(6)
+            .is_some_and(|sign_at| offset(sign_at, true))
+}
+
+fn shift_mysql(value: &str, delta_seconds: i32) -> Option<String> {
+    let civil = parse_mysql(value)?;
+    let unix = unix_from_lenient(&civil).saturating_add(i64::from(delta_seconds));
+    Some(format_mysql_timestamp(unix))
+}
+
+fn parse_mysql(value: &str) -> Option<CivilTime> {
+    if value.len() < 19 || value.as_bytes().get(10) != Some(&b' ') {
+        return None;
+    }
+    let formatted = format!("{}T{}", &value[..10], &value[11..19]);
+    parse_rfc3339(&formatted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,11 +1154,12 @@ mod tests {
 
     #[test]
     fn sample_permalinks_leave_the_name_token() {
-        assert!(!sample_permalink_is_plain("draft", false));
-        assert!(!sample_permalink_is_plain("publish", false));
-        assert!(sample_permalink_is_plain("private", false));
-        assert!(!sample_permalink_is_plain("private", true));
-        assert!(sample_permalink_is_plain("trash", true));
+        assert!(!sample_permalink_is_plain("draft", false, false));
+        assert!(!sample_permalink_is_plain("publish", false, false));
+        assert!(sample_permalink_is_plain("private", false, false));
+        assert!(!sample_permalink_is_plain("private", true, false));
+        assert!(sample_permalink_is_plain("trash", true, false));
+        assert!(!sample_permalink_is_plain("trash", true, true));
         assert_eq!(
             sample_permalink_template(
                 "http://wp.test",
@@ -877,6 +1217,20 @@ mod tests {
             "post-01-sticky-lighthouse"
         );
         assert_eq!(sample_generated_slug("...", 4), "4");
+        assert_eq!(sample_check_status("draft"), "publish");
+        assert_eq!(sample_check_status("publish"), "publish");
+        assert_eq!(
+            unique_post_slug(
+                "post-01",
+                "publish",
+                "post",
+                false,
+                "/%postname%/",
+                Some("post-01-2"),
+                |candidate| candidate == "post-01",
+            ),
+            "post-01-2"
+        );
         assert_eq!(block_version("<!-- wp:paragraph -->"), 1);
         assert_eq!(block_version("Fixture body"), 0);
     }
@@ -931,6 +1285,17 @@ mod tests {
         );
         assert_eq!(
             post_permalink("http://wp.test", "", 4, "publish", "post-04", ""),
+            "http://wp.test/?p=4"
+        );
+        assert_eq!(
+            post_permalink(
+                "http://wp.test",
+                "/%postname%/",
+                4,
+                "trash",
+                "post-04__trashed",
+                "2024-01-18 12:00:00"
+            ),
             "http://wp.test/?p=4"
         );
     }
@@ -1239,5 +1604,141 @@ mod tests {
             ),
             ["post-28", "page", "type-page", "status-publish", "hentry"]
         );
+    }
+
+    #[test]
+    fn unique_slugs_follow_wordpress_suffixes() {
+        let structure = "/%postname%/";
+        let free = |candidate: &str| {
+            unique_post_slug(candidate, "publish", "post", false, structure, None, |_| {
+                false
+            })
+        };
+        assert_eq!(free("created-lighthouse"), "created-lighthouse");
+        assert_eq!(free("embed"), "embed-2");
+        assert_eq!(free("feed"), "feed-2");
+        assert_eq!(free("2024"), "2024-2");
+        assert_eq!(free("0"), "0");
+
+        let taken = |candidate: &str| {
+            unique_post_slug(
+                candidate,
+                "publish",
+                "post",
+                false,
+                structure,
+                None,
+                |slug| slug == "post-01" || slug == "post-01-2",
+            )
+        };
+        assert_eq!(taken("post-01"), "post-01-3");
+        assert_eq!(
+            unique_post_slug(
+                "queued-draft",
+                "draft",
+                "post",
+                false,
+                structure,
+                None,
+                |_| true
+            ),
+            "queued-draft"
+        );
+
+        let page = |candidate: &str| {
+            unique_post_slug(candidate, "publish", "page", true, structure, None, |_| {
+                false
+            })
+        };
+        assert_eq!(page("2"), "2-2");
+        assert_eq!(page("page2"), "page2-2");
+        assert_eq!(page("chapter"), "chapter");
+        assert_eq!(
+            unique_post_slug(
+                "post-01",
+                "publish",
+                "post",
+                false,
+                structure,
+                Some("post-01"),
+                |_| false
+            ),
+            "post-01"
+        );
+    }
+
+    #[test]
+    fn trash_suffix_and_revision_compare_match_wordpress() {
+        assert_eq!(trashed_post_name("post-04"), "post-04__trashed");
+        assert_eq!(trashed_post_name("post-04__trashed"), "post-04__trashed");
+        assert!(revision_fields_changed(None, "T", "C", "E"));
+        assert!(!revision_fields_changed(
+            Some(("T", "C\r\n", "E  ")),
+            "T",
+            "C\n",
+            "E"
+        ));
+        assert!(revision_fields_changed(
+            Some(("T", "C", "E")),
+            "T",
+            "C edited",
+            "E"
+        ));
+    }
+
+    #[test]
+    fn rest_dates_and_publish_window_follow_wordpress() {
+        assert_eq!(
+            rest_post_dates("2024-06-01T15:04:05", false, 0).unwrap(),
+            (
+                "2024-06-01 15:04:05".to_string(),
+                "2024-06-01 15:04:05".to_string()
+            )
+        );
+        assert_eq!(
+            rest_post_dates("2024-06-01T15:04:05Z", false, 2 * 3600).unwrap(),
+            (
+                "2024-06-01 17:04:05".to_string(),
+                "2024-06-01 15:04:05".to_string()
+            )
+        );
+        assert_eq!(
+            rest_post_dates("2024-06-01T12:00:00", true, 2 * 3600).unwrap(),
+            (
+                "2024-06-01 14:00:00".to_string(),
+                "2024-06-01 12:00:00".to_string()
+            )
+        );
+        assert_eq!(
+            site_local_to_gmt("2024-06-01 14:00:00", 2 * 3600).unwrap(),
+            "2024-06-01 12:00:00"
+        );
+        let now = mysql_unix("2024-06-01 15:04:05").unwrap();
+        assert_eq!(
+            adjust_publish_status("publish", "2024-06-01 15:06:05", now),
+            "future"
+        );
+        assert_eq!(
+            adjust_publish_status("publish", "2024-06-01 15:04:30", now),
+            "publish"
+        );
+        assert_eq!(
+            default_discussion_status("post", false, "open", "closed"),
+            "open"
+        );
+        assert_eq!(
+            default_discussion_status("post", true, "open", "closed"),
+            "closed"
+        );
+        assert_eq!(
+            default_discussion_status("page", false, "open", "open"),
+            "closed"
+        );
+        assert_eq!(
+            default_discussion_status("revision", false, "open", "open"),
+            "closed"
+        );
+        assert!(date_floats("draft"));
+        assert!(!date_floats("publish"));
     }
 }

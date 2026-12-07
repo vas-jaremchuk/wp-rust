@@ -1,0 +1,213 @@
+[
+  {
+    "name": "post-create-anon",
+    "method": "POST",
+    "path": "/wp-json/wp/v2/posts",
+    "auth": "",
+    "body": {"title": "Denied", "content": "no", "status": "publish"},
+    "capture": false
+  },
+  {
+    "name": "post-edit-anon",
+    "method": "PATCH",
+    "path": "/wp-json/wp/v2/posts/1",
+    "auth": "",
+    "body": {"title": "Denied"},
+    "capture": false
+  },
+  {
+    "name": "post-delete-anon",
+    "method": "DELETE",
+    "path": "/wp-json/wp/v2/posts/1",
+    "auth": "",
+    "capture": false
+  },
+  {
+    "name": "page-create-anon",
+    "method": "POST",
+    "path": "/wp-json/wp/v2/pages",
+    "auth": "",
+    "body": {"title": "Denied", "content": "no", "status": "publish"},
+    "capture": false
+  },
+  {
+    "name": "page-edit-anon",
+    "method": "PATCH",
+    "path": "/wp-json/wp/v2/pages/26",
+    "auth": "",
+    "body": {"title": "Denied"},
+    "capture": false
+  },
+  {
+    "name": "page-delete-anon",
+    "method": "DELETE",
+    "path": "/wp-json/wp/v2/pages/26",
+    "auth": "",
+    "capture": false
+  },
+  {
+    "name": "post-create-subscriber",
+    "method": "POST",
+    "path": "/wp-json/wp/v2/posts",
+    "auth": "subscriber",
+    "body": {"title": "Denied", "content": "no", "status": "publish"},
+    "capture": false
+  },
+  {
+    "name": "post-edit-author",
+    "method": "PUT",
+    "path": "/wp-json/wp/v2/posts/1",
+    "auth": "author",
+    "body": {"title": "Denied"},
+    "capture": false
+  },
+  {
+    "name": "post-delete-author",
+    "method": "DELETE",
+    "path": "/wp-json/wp/v2/posts/1",
+    "auth": "author",
+    "capture": false
+  },
+  {
+    "name": "page-edit-subscriber",
+    "method": "POST",
+    "path": "/wp-json/wp/v2/pages/26",
+    "auth": "subscriber",
+    "body": {"title": "Denied"},
+    "capture": false
+  },
+  {
+    "name": "post-create",
+    "method": "POST",
+    "path": "/wp-json/wp/v2/posts",
+    "auth": "editor",
+    "body": {
+      "title": "Created lighthouse",
+      "content": "A created post body.",
+      "excerpt": "A created excerpt.",
+      "status": "publish",
+      "slug": "created-lighthouse",
+      "date": "2024-06-01T15:04:05",
+      "categories": [2, 3],
+      "tags": [5],
+      "featured_media": 29,
+      "sticky": true
+    },
+    "capture": true
+  },
+  {
+    "name": "page-create",
+    "method": "POST",
+    "path": "/wp-json/wp/v2/pages",
+    "auth": "editor",
+    "body": {
+      "title": "Chapter",
+      "content": "A created page.",
+      "status": "publish",
+      "parent": 26,
+      "menu_order": 4,
+      "date": "2024-06-02T09:30:00"
+    },
+    "capture": true
+  },
+  {
+    "name": "post-create-collision",
+    "method": "POST",
+    "path": "/wp-json/wp/v2/posts",
+    "auth": "editor",
+    "body": {
+      "title": "Post 01",
+      "content": "Slug collision body.",
+      "status": "publish",
+      "date": "2024-07-01T08:00:00"
+    },
+    "capture": true
+  },
+  {
+    "name": "post-create-draft",
+    "method": "POST",
+    "path": "/wp-json/wp/v2/posts",
+    "auth": "editor",
+    "body": {
+      "title": "Queued draft",
+      "content": "Not published yet.",
+      "status": "draft",
+      "slug": "queued-draft"
+    },
+    "capture": true
+  },
+  {
+    "name": "post-update",
+    "method": "PATCH",
+    "path": "/wp-json/wp/v2/posts/31",
+    "auth": "editor",
+    "body": {
+      "content": "A created post body. Edited.",
+      "excerpt": "A created excerpt."
+    },
+    "capture": true
+  },
+  {
+    "name": "post-update-same",
+    "method": "PATCH",
+    "path": "/wp-json/wp/v2/posts/31",
+    "auth": "editor",
+    "body": {
+      "content": "A created post body. Edited.",
+      "excerpt": "A created excerpt."
+    },
+    "capture": true
+  },
+  {
+    "name": "post-update-put",
+    "method": "PUT",
+    "path": "/wp-json/wp/v2/posts/31",
+    "auth": "editor",
+    "body": {"title": "Created lighthouse revised"},
+    "capture": true
+  },
+  {
+    "name": "post-update-post",
+    "method": "POST",
+    "path": "/wp-json/wp/v2/posts/31",
+    "auth": "editor",
+    "body": {"excerpt": "Excerpt rewritten."},
+    "capture": true
+  },
+  {
+    "name": "page-update",
+    "method": "PATCH",
+    "path": "/wp-json/wp/v2/pages/32",
+    "auth": "editor",
+    "body": {"content": "A created page. Edited."},
+    "capture": true
+  },
+  {
+    "name": "post-trash",
+    "method": "DELETE",
+    "path": "/wp-json/wp/v2/posts/4",
+    "auth": "editor",
+    "capture": true
+  },
+  {
+    "name": "post-delete",
+    "method": "DELETE",
+    "path": "/wp-json/wp/v2/posts/4?force=true",
+    "auth": "editor",
+    "capture": true
+  },
+  {
+    "name": "page-trash",
+    "method": "DELETE",
+    "path": "/wp-json/wp/v2/pages/28",
+    "auth": "editor",
+    "capture": true
+  },
+  {
+    "name": "page-delete",
+    "method": "DELETE",
+    "path": "/wp-json/wp/v2/pages/32?force=true",
+    "auth": "editor",
+    "capture": true
+  }
+]

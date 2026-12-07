@@ -1,0 +1,15 @@
+{
+    "status": 401,
+    "headers": {
+        "Allow": "GET",
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\""
+    },
+    "body": {
+        "code": "rest_cannot_delete",
+        "message": "Sorry, you are not allowed to delete this post.",
+        "data": {
+            "status": 401
+        }
+    },
+    "rows": null
+}

@@ -1,0 +1,15 @@
+{
+    "status": 403,
+    "headers": {
+        "Allow": "GET",
+        "Link": "<http://wp.test/wp-json/>; rel=\"https://api.w.org/\""
+    },
+    "body": {
+        "code": "rest_cannot_edit",
+        "message": "Sorry, you are not allowed to edit this post.",
+        "data": {
+            "status": 403
+        }
+    },
+    "rows": null
+}
