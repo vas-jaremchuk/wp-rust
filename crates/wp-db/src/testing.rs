@@ -83,6 +83,36 @@ pub async fn fixture(prefix: &str) -> Option<Db> {
     Some(Db::from_parts(pool, prefix))
 }
 
+/// Point `wp_user_roles`, `wp_capabilities`, and `wp_user_level` at `prefix`.
+///
+/// The sample dump was recorded from a `wp_` site, so those names still say
+/// `wp_` after the table rename. WordPress stores them with the live prefix.
+pub async fn align_user_prefix(db: &Db) -> Result<(), Error> {
+    if db.prefix() == "wp_" {
+        return Ok(());
+    }
+    let options = db.table_name("options");
+    let roles = format!("{}user_roles", db.prefix());
+    let rename_option =
+        format!("UPDATE {options} SET option_name = ? WHERE option_name = 'wp_user_roles'");
+    sqlx::query(&rename_option)
+        .bind(&roles)
+        .execute(&db.pool)
+        .await?;
+    let usermeta = db.table_name("usermeta");
+    for key in ["capabilities", "user_level"] {
+        let renamed = format!("{}{key}", db.prefix());
+        let from = format!("wp_{key}");
+        let rename_meta = format!("UPDATE {usermeta} SET meta_key = ? WHERE meta_key = ?");
+        sqlx::query(&rename_meta)
+            .bind(&renamed)
+            .bind(&from)
+            .execute(&db.pool)
+            .await?;
+    }
+    Ok(())
+}
+
 async fn fixture_state(url: &str) -> Result<&FixtureState, Error> {
     let url = url.to_string();
     STATE

@@ -11,6 +11,7 @@ rust-version.workspace = true
 testing = []
 
 [dependencies]
+serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 wp-core.workspace = true

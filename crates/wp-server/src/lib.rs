@@ -8,6 +8,7 @@ mod posts;
 mod query;
 mod terms;
 mod users;
+mod writes;
 
 use axum::middleware::Next;
 use axum::{Json, Router, extract::Request, extract::State, middleware, routing::get};
@@ -36,14 +37,54 @@ pub fn app(state: AppState) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/wp-json", get(rest_index))
         .route("/wp-json/", get(rest_index))
-        .route("/wp-json/wp/v2/posts", get(posts::list_posts))
-        .route("/wp-json/wp/v2/posts/", get(posts::list_posts))
-        .route("/wp-json/wp/v2/posts/{id}", get(posts::get_post))
-        .route("/wp-json/wp/v2/posts/{id}/", get(posts::get_post))
-        .route("/wp-json/wp/v2/pages", get(posts::list_pages))
-        .route("/wp-json/wp/v2/pages/", get(posts::list_pages))
-        .route("/wp-json/wp/v2/pages/{id}", get(posts::get_page))
-        .route("/wp-json/wp/v2/pages/{id}/", get(posts::get_page))
+        .route(
+            "/wp-json/wp/v2/posts",
+            get(posts::list_posts).post(writes::create_post),
+        )
+        .route(
+            "/wp-json/wp/v2/posts/",
+            get(posts::list_posts).post(writes::create_post),
+        )
+        .route(
+            "/wp-json/wp/v2/posts/{id}",
+            get(posts::get_post)
+                .post(writes::update_post)
+                .put(writes::update_post)
+                .patch(writes::update_post)
+                .delete(writes::delete_post),
+        )
+        .route(
+            "/wp-json/wp/v2/posts/{id}/",
+            get(posts::get_post)
+                .post(writes::update_post)
+                .put(writes::update_post)
+                .patch(writes::update_post)
+                .delete(writes::delete_post),
+        )
+        .route(
+            "/wp-json/wp/v2/pages",
+            get(posts::list_pages).post(writes::create_page),
+        )
+        .route(
+            "/wp-json/wp/v2/pages/",
+            get(posts::list_pages).post(writes::create_page),
+        )
+        .route(
+            "/wp-json/wp/v2/pages/{id}",
+            get(posts::get_page)
+                .post(writes::update_page)
+                .put(writes::update_page)
+                .patch(writes::update_page)
+                .delete(writes::delete_page),
+        )
+        .route(
+            "/wp-json/wp/v2/pages/{id}/",
+            get(posts::get_page)
+                .post(writes::update_page)
+                .put(writes::update_page)
+                .patch(writes::update_page)
+                .delete(writes::delete_page),
+        )
         .route("/wp-json/wp/v2/categories", get(terms::list_categories))
         .route("/wp-json/wp/v2/categories/", get(terms::list_categories))
         .route("/wp-json/wp/v2/categories/{id}", get(terms::get_category))
