@@ -58,6 +58,8 @@ Add a question with the issue number and date. The maintainer answers here or on
 
 - **2026-12-06, issue 9.** `generated_slug` on `context=edit` is `sanitize_title` of the title, because the posts controller calls `get_sample_permalink( $id, $title, '' )`. A colliding slug is not suffixed with `-2` the way `wp_unique_post_slug` would. The fixture titles do not collide. Confirm suffixes can wait.
 
+- **2026-12-07, issue 11.** The issue 9 note that `generated_slug` skips `wp_unique_post_slug` is superseded. `get_sample_permalink` checks the sanitized title as `publish` for draft, pending, and future posts, then suffixes `-2`, `-3`, … when another row owns that slug. The write fixture's "Post 01" collision is `post-01-2`.
+
 - **2026-12-06, issue 9.** An unknown email in `Authorization: Basic` is `invalid_email` (` Error: Unknown email address. Check again or try your username.`), which is what `wp_authenticate_application_password` returns. The issue text names `invalid_username` and `incorrect_password`. Confirm `invalid_email` stays.
 
 - **2026-12-06, issue 9.** A malformed `Authorization: Basic` value is `incorrect_password` before `using_application_passwords` is consulted. WordPress checks `wp_is_application_passwords_available()` first and would ignore the header when the option is off. The fixture has the option on. Confirm the 401 stays.
@@ -81,3 +83,17 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-07, issue 10.** Media query parameters not implemented: `author_exclude`, `modified_after`, `modified_before`, `search_columns`, and `search_semantics`. Unknown parameters are ignored. Media `search` does not include the attached filename (`wp_allow_query_attachment_by_filename`). `mime_type` is an exact match even when it is not in `get_allowed_mime_types` (WordPress ignores those). Confirm those can wait.
 
 - **2026-12-07, issue 10.** An unapproved comment is readable by its `user_id` and by `moderate_comments`. WordPress `check_read_permission` also allows `edit_comment` (`edit_post` on the comment's post). The issue invariant names only `moderate_comments`, so `edit_comment` is not granted. Confirm that stays.
+
+- **2026-12-07, issue 11.** Create and update do not run `wp_filter_post_kses`, `balanceTags`, or `convert_invalid_entities`. The recorded bodies are plain ASCII, so the stored text matches the request. Confirm those filters can wait.
+
+- **2026-12-07, issue 11.** Post format, the page template, and the footnotes meta key are not written. The fixture requests do not send them. Confirm they can wait.
+
+- **2026-12-07, issue 11.** An unknown featured media id is rejected before the insert. WordPress inserts the post, then returns `rest_invalid_featured_media`, and leaves the row in place. Confirm rejecting first is acceptable until a request needs the partial write.
+
+- **2026-12-07, issue 11.** A zone-less REST `date` is read as site-local time (`rest_get_date_with_gmt`). The fixture PHP timezone is UTC and `gmt_offset` is 0, so that matches a UTC clock. A non-zero PHP default timezone with a different `gmt_offset` is not represented. Confirm the site offset is the right clock.
+
+- **2026-12-07, issue 11.** `_truncate_post_slug` does not re-encode percent-encoded bytes. `remove_accents` is already an open question. Fixture slugs are ASCII. Confirm both can wait.
+
+- **2026-12-07, issue 11.** `_wp_trash_meta_comments_status` is built from comments ordered by `comment_ID`. WordPress does not set an order; InnoDB primary-key order matched the fixture (one comment). Confirm that order is acceptable.
+
+- **2026-12-07, issue 11.** A parent cycle that does not include the post being saved is left in place. WordPress `wp_check_post_hierarchy_for_loops` also sets those other posts' parents to 0. The saved post's own parent is still cleared when the cycle includes it. Confirm the other-row rewrite can wait.

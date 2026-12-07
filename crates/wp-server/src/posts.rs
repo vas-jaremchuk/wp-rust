@@ -16,12 +16,13 @@ use wp_core::content::{render_content, render_excerpt};
 use wp_core::php::{PhpValue, maybe_unserialize};
 use wp_core::post::{
     PostKind, PostPassword, PostTerm, block_version, can_create, can_delete, can_edit, can_read,
-    content_hidden, front_page_permalink, mysql_to_rfc3339, page_permalink, post_class_list,
-    post_permalink, sample_generated_slug, sample_permalink_is_plain, sample_permalink_template,
-    sticky_ids,
+    content_hidden, format_mysql_timestamp, front_page_permalink, mysql_to_rfc3339, mysql_unix,
+    page_permalink, post_class_list, post_permalink, sample_check_status, sample_generated_slug,
+    sample_permalink_is_plain, sample_permalink_template, sticky_ids, unique_post_slug,
 };
 use wp_db::{
-    PostListQuery, PostMeta, PostOrder, PostParents, PostRow, PostTerms, RevisionInfo, TermRecord,
+    PostListQuery, PostMeta, PostOrder, PostParents, PostRow, PostTerms, RevisionInfo, SlugName,
+    TermRecord,
 };
 
 const EMBED_FIELDS: &[&str] = &[
@@ -290,6 +291,20 @@ async fn collection(
             );
         }
     };
+    let slugs = if parsed.context == Context::Edit {
+        match db.slug_names().await {
+            Ok(slugs) => slugs,
+            Err(err) => {
+                return fail(
+                    &home,
+                    database_error(err),
+                    Some(collection_allow(kind, &principal)),
+                );
+            }
+        }
+    } else {
+        Vec::new()
+    };
     let view = View {
         home: &home,
         structure: &structure,
@@ -303,6 +318,8 @@ async fn collection(
         parents: &parents,
         show_on_front: &front.show_on_front,
         page_on_front: front.page_on_front,
+        offset_seconds: state.site.utc_offset_seconds(),
+        slugs: &slugs,
     };
     let embed = query::embed_request(query);
     let mut posts = Vec::new();
@@ -473,6 +490,14 @@ async fn item(
         Ok(parents) => parents,
         Err(err) => return fail(&home, database_error(err), None),
     };
+    let slugs = if parsed.context == Context::Edit {
+        match db.slug_names().await {
+            Ok(slugs) => slugs,
+            Err(err) => return fail(&home, database_error(err), None),
+        }
+    } else {
+        Vec::new()
+    };
     let allow = item_methods(kind, principal.id, &principal.caps, &post);
     let view = View {
         home: &home,
@@ -487,6 +512,8 @@ async fn item(
         parents: &parents,
         show_on_front: &front.show_on_front,
         page_on_front: front.page_on_front,
+        offset_seconds: state.site.utc_offset_seconds(),
+        slugs: &slugs,
     };
     let mut body = document(
         &post,
@@ -692,6 +719,11 @@ struct View<'a> {
     parents: &'a PostParents,
     show_on_front: &'a str,
     page_on_front: i64,
+    /// Seconds east of UTC. A stored `0000-00-00` GMT date is shown as the
+    /// local clock shifted by this offset (`get_gmt_from_date`).
+    offset_seconds: i32,
+    /// Stored slugs for `generated_slug`. Empty outside `context=edit`.
+    slugs: &'a [SlugName],
 }
 
 fn document(
@@ -741,10 +773,10 @@ fn document(
     let mut body = json!({
         "id": post.id,
         "date": date_value(&post.date),
-        "date_gmt": date_value(&post.date_gmt),
+        "date_gmt": gmt_response(&post.date_gmt, &post.date, view.offset_seconds),
         "guid": { "rendered": post.guid },
         "modified": date_value(&post.modified),
-        "modified_gmt": date_value(&post.modified_gmt),
+        "modified_gmt": gmt_response(&post.modified_gmt, &post.modified, view.offset_seconds),
         "slug": post.slug,
         "status": post.status,
         "type": view.kind.name(),
@@ -765,7 +797,7 @@ fn document(
         "template": meta.template,
         "meta": { "footnotes": meta_string(&meta.footnotes) },
         "class_list": class_list,
-        "_links": links(view.kind, view.home, post, meta, revisions, &allow),
+        "_links": links(view, post, meta, revisions, &allow),
     });
     if let Some(object) = body.as_object_mut() {
         if view.kind.hierarchical() {
@@ -801,6 +833,19 @@ fn document(
         body = filter_fields(&body, fields);
     }
     body
+}
+
+fn slug_taken(slugs: &[SlugName], kind: PostKind, id: i64, parent: i64, candidate: &str) -> bool {
+    slugs.iter().any(|row| {
+        if row.id == id || row.slug != candidate {
+            return false;
+        }
+        if kind.hierarchical() {
+            row.parent == parent && (row.post_type == kind.name() || row.post_type == "attachment")
+        } else {
+            row.post_type == kind.name()
+        }
+    })
 }
 
 fn add_edit_fields(body: &mut Value, post: &PostRow, view: &View<'_>) {
@@ -845,24 +890,33 @@ fn add_edit_fields(body: &mut Value, post: &PostRow, view: &View<'_>) {
             post.id,
             &post.date,
             &ancestor_refs,
-            sample_permalink_is_plain(&post.status, readable),
+            sample_permalink_is_plain(&post.status, readable, view.kind.hierarchical()),
         )
     };
     object.insert("permalink_template".to_string(), json!(template));
     object.insert(
         "generated_slug".to_string(),
-        json!(sample_generated_slug(&post.title, post.id)),
+        json!(unique_post_slug(
+            &sample_generated_slug(&post.title, post.id),
+            sample_check_status(&post.status),
+            view.kind.name(),
+            view.kind.hierarchical(),
+            view.structure,
+            Some(&post.slug),
+            |candidate| slug_taken(view.slugs, view.kind, post.id, post.parent, candidate),
+        )),
     );
 }
 
 fn links(
-    kind: PostKind,
-    home: &str,
+    view: &View<'_>,
     post: &PostRow,
     meta: &PostMeta,
     revisions: Option<RevisionInfo>,
     allow: &[&str],
 ) -> Value {
+    let kind = view.kind;
+    let home = view.home;
     let root = format!("{}/wp-json", home.trim_end_matches('/'));
     let base = kind.rest_base();
     let self_href = format!("{root}/wp/v2/{base}/{}", post.id);
@@ -953,7 +1007,47 @@ fn links(
     {
         object.remove("author");
     }
+    if view.context == Context::Edit
+        && let Some(object) = body.as_object_mut()
+    {
+        for rel in edit_action_rels(kind, view.caps) {
+            object.insert(rel.to_string(), json!([{ "href": self_href }]));
+        }
+    }
     body
+}
+
+/// Edit-context action links from `WP_REST_Posts_Controller::get_available_actions`.
+fn edit_action_rels(kind: PostKind, caps: &wp_core::caps::Capabilities) -> Vec<&'static str> {
+    let (publish, edit_others, edit) = match kind {
+        PostKind::Post => ("publish_posts", "edit_others_posts", "edit_posts"),
+        PostKind::Page => ("publish_pages", "edit_others_pages", "edit_pages"),
+    };
+    let mut rels = Vec::new();
+    if caps.can(publish) {
+        rels.push("wp:action-publish");
+    }
+    if caps.can("unfiltered_html") {
+        rels.push("wp:action-unfiltered-html");
+    }
+    if kind.supports_sticky() && caps.can(edit_others) && caps.can(publish) {
+        rels.push("wp:action-sticky");
+    }
+    // Posts and pages both support the author feature.
+    if caps.can(edit_others) {
+        rels.push("wp:action-assign-author");
+    }
+    if kind.supports_taxonomies() {
+        if caps.can("manage_categories") {
+            rels.push("wp:action-create-categories");
+        }
+        if caps.can(edit) {
+            rels.push("wp:action-assign-categories");
+            rels.push("wp:action-create-tags");
+            rels.push("wp:action-assign-tags");
+        }
+    }
+    rels
 }
 
 /// Fill `_embedded` from embeddable `_links` when `_embed` was requested.
@@ -1130,6 +1224,8 @@ async fn embed_up(
         parents: &parents,
         show_on_front: &front.show_on_front,
         page_on_front: front.page_on_front,
+        offset_seconds: state.site.utc_offset_seconds(),
+        slugs: &[],
     };
     Ok(document(
         &post,
@@ -1140,7 +1236,7 @@ async fn embed_up(
     ))
 }
 
-fn item_methods(
+pub(crate) fn item_methods(
     kind: PostKind,
     user_id: i64,
     caps: &wp_core::caps::Capabilities,
@@ -1159,12 +1255,86 @@ fn item_methods(
     methods
 }
 
-fn collection_allow(kind: PostKind, principal: &crate::auth::Principal) -> &'static str {
+pub(crate) fn collection_allow(kind: PostKind, principal: &crate::auth::Principal) -> &'static str {
     if can_create(kind, &principal.caps) {
         "GET, POST"
     } else {
         "GET"
     }
+}
+
+/// Edit-context document for a post that was just written, plus the item
+/// `Allow` list. Missing and wrong-type ids are `rest_post_invalid_id`.
+pub(crate) async fn edit_document(
+    state: &AppState,
+    id: i64,
+    kind: PostKind,
+    principal: &crate::auth::Principal,
+) -> Result<(Value, String), RestError> {
+    let Some(db) = &state.db else {
+        return Err(database_unavailable());
+    };
+    let post = db
+        .post_by_id(id)
+        .await
+        .map_err(database_error)?
+        .filter(|post| post.post_type == kind.name())
+        .ok_or_else(invalid_id)?;
+    let terms = if kind.supports_taxonomies() {
+        db.terms_for_posts(&[post.id])
+            .await
+            .map_err(database_error)?
+    } else {
+        BTreeMap::new()
+    };
+    let meta = db
+        .meta_for_posts(&[post.id])
+        .await
+        .map_err(database_error)?;
+    let revisions = db.revision_info(&[post.id]).await.map_err(database_error)?;
+    let sticky = if kind.supports_sticky() {
+        sticky_ids(
+            db.option("sticky_posts")
+                .await
+                .map_err(database_error)?
+                .as_deref(),
+        )
+    } else {
+        Vec::new()
+    };
+    let structure = db
+        .option("permalink_structure")
+        .await
+        .map_err(database_error)?
+        .unwrap_or_default();
+    let front = load_front_page(db, kind).await.map_err(database_error)?;
+    let parents = load_parents(db, kind).await.map_err(database_error)?;
+    let slugs = db.slug_names().await.map_err(database_error)?;
+    let allow = item_methods(kind, principal.id, &principal.caps, &post);
+    let view = View {
+        home: &state.site.home,
+        structure: &structure,
+        user_id: principal.id,
+        caps: &principal.caps,
+        context: Context::Edit,
+        password: None,
+        fields: None,
+        sticky: &sticky,
+        kind,
+        parents: &parents,
+        show_on_front: &front.show_on_front,
+        page_on_front: front.page_on_front,
+        offset_seconds: state.site.utc_offset_seconds(),
+        slugs: &slugs,
+    };
+    let body = document(
+        &post,
+        terms.get(&post.id),
+        meta.get(&post.id),
+        revisions.get(&post.id).copied(),
+        &view,
+    );
+    Ok((body, allow.join(", ")))
 }
 
 pub(crate) fn collection_link(
@@ -1217,6 +1387,21 @@ fn date_value(value: &str) -> Value {
     match mysql_to_rfc3339(value) {
         Some(formatted) => Value::String(formatted),
         None => Value::Null,
+    }
+}
+
+/// `date_gmt` / `modified_gmt` when the column is still `0000-00-00 00:00:00`.
+///
+/// WordPress shims that zero with `get_gmt_from_date` of the local column.
+/// A real GMT value is formatted as stored.
+fn gmt_response(gmt: &str, local: &str, offset_seconds: i32) -> Value {
+    if gmt.trim().starts_with("0000-00-00") {
+        match mysql_unix(local) {
+            Some(unix) => date_value(&format_mysql_timestamp(unix - i64::from(offset_seconds))),
+            None => Value::Null,
+        }
+    } else {
+        date_value(gmt)
     }
 }
 

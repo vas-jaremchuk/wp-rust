@@ -166,4 +166,9 @@ if grep -q 'FixtureAppPassword0001' "$sample"; then
     exit 1
 fi
 
-echo "Recorded $schema, $sample, and REST responses."
+echo "Recording write requests..."
+mkdir -p "$ROOT/fixtures/wp-6.8/rest/writes"
+chmod 777 "$ROOT/fixtures/wp-6.8/rest/writes"
+compose run -T --rm --user 33:33 --entrypoint wp wpcli eval-file /fixtures/record-writes.php
+
+echo "Recorded $schema, $sample, REST responses, and write snapshots."

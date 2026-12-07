@@ -61,6 +61,15 @@ pub enum PostOrder {
 /// `post_id → (parent, slug)` for hierarchical permalinks.
 pub type PostParents = BTreeMap<i64, (i64, String)>;
 
+/// One stored slug `get_sample_permalink` passes to `wp_unique_post_slug`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlugName {
+    pub id: i64,
+    pub parent: i64,
+    pub post_type: String,
+    pub slug: String,
+}
+
 /// Filters for `GET /wp/v2/posts` and `GET /wp/v2/pages`. Empty `include` matches nothing.
 #[derive(Debug, Clone)]
 pub struct PostListQuery {
@@ -178,6 +187,27 @@ impl Db {
             .fetch_optional(&self.pool)
             .await?;
         row.as_ref().map(read_post).transpose()
+    }
+
+    /// Slug rows `wp_unique_post_slug` compares against for posts, pages, and attachments.
+    pub async fn slug_names(&self) -> Result<Vec<SlugName>, Error> {
+        let posts = self.table_name("posts");
+        let sql = format!(
+            "SELECT CAST(p.ID AS SIGNED) AS id, CAST(p.post_parent AS SIGNED) AS parent, \
+             p.post_type AS post_type, p.post_name AS slug \
+             FROM {posts} p WHERE p.post_type IN ('post', 'page', 'attachment')"
+        );
+        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let mut names = Vec::with_capacity(rows.len());
+        for row in rows {
+            names.push(SlugName {
+                id: row.try_get("id")?,
+                parent: row.try_get("parent")?,
+                post_type: row.try_get("post_type")?,
+                slug: row.try_get("slug")?,
+            });
+        }
+        Ok(names)
     }
 
     /// Id, parent, and slug for every row of `post_type`, for page permalinks.
@@ -354,8 +384,8 @@ impl Db {
 const POST_COLUMNS: &str = "\
 CAST(p.ID AS SIGNED) AS id, \
 CAST(p.post_author AS SIGNED) AS author, \
-DATE_FORMAT(p.post_date, '%Y-%m-%d %H:%i:%s') AS date, \
-DATE_FORMAT(p.post_date_gmt, '%Y-%m-%d %H:%i:%s') AS date_gmt, \
+IFNULL(DATE_FORMAT(p.post_date, '%Y-%m-%d %H:%i:%s'), '0000-00-00 00:00:00') AS date, \
+IFNULL(DATE_FORMAT(p.post_date_gmt, '%Y-%m-%d %H:%i:%s'), '0000-00-00 00:00:00') AS date_gmt, \
 p.post_content AS content, \
 p.post_title AS title, \
 p.post_excerpt AS excerpt, \
@@ -364,8 +394,8 @@ p.comment_status AS comment_status, \
 p.ping_status AS ping_status, \
 p.post_password AS password, \
 p.post_name AS slug, \
-DATE_FORMAT(p.post_modified, '%Y-%m-%d %H:%i:%s') AS modified, \
-DATE_FORMAT(p.post_modified_gmt, '%Y-%m-%d %H:%i:%s') AS modified_gmt, \
+IFNULL(DATE_FORMAT(p.post_modified, '%Y-%m-%d %H:%i:%s'), '0000-00-00 00:00:00') AS modified, \
+IFNULL(DATE_FORMAT(p.post_modified_gmt, '%Y-%m-%d %H:%i:%s'), '0000-00-00 00:00:00') AS modified_gmt, \
 CAST(p.post_parent AS SIGNED) AS parent, \
 CAST(p.menu_order AS SIGNED) AS menu_order, \
 p.guid AS guid, \

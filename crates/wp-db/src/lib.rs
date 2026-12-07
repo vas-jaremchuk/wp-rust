@@ -10,6 +10,7 @@ mod error;
 mod posts;
 mod terms;
 mod users;
+mod write;
 
 pub use comments::{
     CommentList, CommentListQuery, CommentOrder, CommentRow, CommentTarget, approved_values,
@@ -19,12 +20,15 @@ pub use config::{Config, TablePrefix};
 pub use error::Error;
 pub use posts::{
     AttachmentFile, PostList, PostListQuery, PostMeta, PostOrder, PostParents, PostRow, PostTerms,
-    RevisionInfo, TermRecord,
+    RevisionInfo, SlugName, TermRecord,
 };
 pub use terms::{TermList, TermListQuery, TermOrder, TermParents, TermRow};
 pub use users::{
     DbUser, PublicUser, UserList, UserListQuery, UserOrder, UserProfile, UserSearchColumn,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use write::captured_rows;
+pub use write::{PostInput, WriteError};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
