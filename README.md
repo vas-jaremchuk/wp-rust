@@ -14,6 +14,37 @@ cargo run -p wp-server            # http://127.0.0.1:8080/wp-json
 WP_LISTEN=0.0.0.0:9000 cargo run -p wp-server
 ```
 
+## Admin
+
+The admin UI is a React app in `admin/` (Node.js 24). Rust tests do not build
+or run it. `wp-server` serves the built files at `/wp-admin/` from
+`WP_ADMIN_DIR` (default `admin/dist`, relative to the process working
+directory). `/wp-admin` redirects there.
+
+```bash
+npm --prefix admin ci
+npm --prefix admin test
+npm --prefix admin run build
+cargo run -p wp-server
+```
+
+Open `http://127.0.0.1:8080/wp-admin/`, log in with the site username and
+password, and the dashboard shows the site title plus counts of published
+posts, published pages, and draft posts. The application password from login
+stays in `sessionStorage` for that tab and is sent as `Authorization: Basic`.
+
+To work on the UI against a running server, set `WP_ADMIN_ORIGIN` to the Vite
+origin. The dev app calls `http://127.0.0.1:8080` unless `VITE_API_URL` is set.
+
+```bash
+WP_ADMIN_ORIGIN=http://localhost:5173 cargo run -p wp-server
+npm --prefix admin run dev
+```
+
+Then open `http://localhost:5173/wp-admin/` and log in the same way. The
+origin has to match `WP_ADMIN_ORIGIN` exactly, including `localhost` versus
+`127.0.0.1`.
+
 ## Check
 
 ```bash
@@ -112,7 +143,8 @@ the fixture, not secrets. The same details are in `NORMALISE.md`.
 | Path | What |
 |---|---|
 | `crates/wp-core` | Domain types and WordPress rules (slugs, hashes, PHP serialization, capabilities); no I/O |
-| `crates/wp-server` | HTTP: REST API routes, auth, later the front end |
+| `crates/wp-server` | HTTP: REST API routes, auth, and the built admin at `/wp-admin/` |
+| `admin/` | React admin (react-admin): login, dashboard, posts, pages, terms, users |
 | `reference/spec/` | What "compatible" means; the contract every issue is measured against |
 | `fixtures/` | Golden data recorded from a real WordPress (schema, sample content, REST responses) |
 | `.archon/` | Factory configuration |

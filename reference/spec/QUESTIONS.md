@@ -135,3 +135,11 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-08, issue 25.** The failure counters live in process memory. Ten failures in 15 minutes for one TCP peer, or for one submitted username, return 429 `wp_rust_too_many_attempts`. The peer is `ConnectInfo`, not `X-Forwarded-For`. A missing peer shares the key `unknown`. Confirm that.
 
 - **2026-12-08, issue 25.** `POST /wp-json/wp-rust/v1/logout` returns `{deleted: true}`. An anonymous call is 401 `rest_not_logged_in`. Confirm that body.
+
+- **2026-12-08, issue 26.** `reference/spec/README.md` still lists the admin UI as out of scope for version 1. This issue adds the React app under `admin/` and serves it at `/wp-admin/`. Confirm that sentence now means PHP `wp-admin` (themes, screen PHP, the block editor), not this app.
+
+- **2026-12-08, issue 26.** `GET /wp-admin` answers 301 with `Location: /wp-admin/`. A missing path whose last segment contains `.` is 404. Any other missing path under `/wp-admin/` returns `index.html` when that file exists. A symlink that leaves `WP_ADMIN_DIR` is 404. Confirm that fallback.
+
+- **2026-12-08, issue 26.** The data provider sends `context=edit` for posts, pages, and `users/me`. The Users screen also sends `context=edit` (needs `list_users`). Delete trashes unless `meta.force` is true, which sends `force=true` and uses the `previous` object as the record. Dashboard counts are published posts, published pages, and draft posts. A 401 clears the session; a 403 does not. Basic auth uses the submitted username or email plus the application password. Confirm these choices.
+
+- **2026-12-08, issue 26.** `npm run dev` calls `http://127.0.0.1:8080` unless `VITE_API_URL` is set. The browser origin has to be exactly `WP_ADMIN_ORIGIN` (Vite's default is `http://localhost:5173`). CORS exposes `X-WP-Total`, `X-WP-TotalPages`, `Link`, and `Allow`. Confirm that dev setup.
