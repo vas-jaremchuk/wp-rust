@@ -80,6 +80,62 @@ pub fn sanitize_title(value: &str) -> String {
     out
 }
 
+/// Reduced `sanitize_text_field` for a term name: strip `<…>` tags, collapse
+/// whitespace, trim, and keep the first 200 characters (`wp_terms.name`).
+///
+/// Invalid UTF-8 is already rejected by JSON. Percent-encoded octets and
+/// `wp_pre_kses_less_than` are not applied. See `reference/spec/QUESTIONS.md`.
+#[must_use]
+pub fn sanitize_term_name(value: &str) -> String {
+    let mut out = String::new();
+    let mut chars = value.chars();
+    let mut space = false;
+    while let Some(ch) = chars.next() {
+        if ch == '<' {
+            for next in chars.by_ref() {
+                if next == '>' {
+                    break;
+                }
+            }
+            space = true;
+            continue;
+        }
+        if ch.is_whitespace() {
+            space = true;
+            continue;
+        }
+        if space && !out.is_empty() {
+            out.push(' ');
+        }
+        space = false;
+        out.push(ch);
+        if out.chars().count() == 200 {
+            break;
+        }
+    }
+    out
+}
+
+/// `wp_unique_term_slug` for one taxonomy: the base slug, then `-2`, `-3`, …
+///
+/// `taken` is true when another term in that taxonomy already uses the slug.
+/// An empty base is returned unchanged so the caller can fall back to the
+/// term id. Slug uniqueness across taxonomies is not checked.
+#[must_use]
+pub fn unique_term_slug(slug: &str, mut taken: impl FnMut(&str) -> bool) -> String {
+    if slug.is_empty() || !taken(slug) {
+        return slug.to_string();
+    }
+    let mut suffix = 2u32;
+    loop {
+        let alt = format!("{slug}-{suffix}");
+        if !taken(&alt) || suffix == 10_000 {
+            return alt;
+        }
+        suffix += 1;
+    }
+}
+
 fn configured_base(value: &str, fallback: &str) -> String {
     let trimmed = value.trim_matches('/');
     if trimmed.is_empty() {
@@ -186,5 +242,21 @@ mod tests {
         assert_eq!(sanitize_title("-rock & roll-"), "rock-roll");
         assert_eq!(sanitize_title("hello_world"), "hello_world");
         assert_eq!(sanitize_title("@@@"), "");
+    }
+
+    #[test]
+    fn term_names_drop_tags_and_extra_space() {
+        assert_eq!(sanitize_term_name("  News \n desk  "), "News desk");
+        assert_eq!(sanitize_term_name("Hello <b>World</b>"), "Hello World");
+        assert_eq!(sanitize_term_name("0"), "0");
+        assert_eq!(sanitize_term_name("<em></em>"), "");
+    }
+
+    #[test]
+    fn term_slugs_gain_a_numeric_suffix() {
+        assert_eq!(unique_term_slug("news", |_| false), "news");
+        assert_eq!(unique_term_slug("", |_| true), "");
+        let taken = |slug: &str| slug == "news" || slug == "news-2";
+        assert_eq!(unique_term_slug("news", taken), "news-3");
     }
 }

@@ -81,6 +81,102 @@ body {
   color: #135e96;
 }
 
+.profile {
+  max-width: 720px;
+}
+
+.profile h1,
+.term-screen h1,
+.user-screen h1 {
+  margin: 0 0 16px;
+  font-size: 23px;
+  font-weight: 400;
+}
+
+.profile h2 {
+  margin: 24px 0 8px;
+  font-size: 14px;
+}
+
+.profile table,
+.term-screen table,
+.user-screen table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+}
+
+.profile th,
+.profile td,
+.term-screen th,
+.term-screen td,
+.user-screen th,
+.user-screen td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #c3c4c7;
+  text-align: left;
+  vertical-align: top;
+  font-size: 14px;
+}
+
+.profile button,
+.term-form button {
+  font: inherit;
+  padding: 6px 12px;
+  border: 1px solid #2271b1;
+  border-radius: 2px;
+  background: #f6f7f7;
+  color: #2271b1;
+  cursor: pointer;
+}
+
+.term-layout {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.term-form {
+  background: #fff;
+  border: 1px solid #c3c4c7;
+  padding: 12px 16px 16px;
+}
+
+.term-form h2 {
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+
+.term-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.term-form input,
+.term-form select,
+.term-form textarea {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid #8c8f94;
+  border-radius: 4px;
+}
+
+.term-list .row-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+@media (max-width: 960px) {
+  .term-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
 .profile dl {
   display: grid;
   grid-template-columns: 8rem 1fr;

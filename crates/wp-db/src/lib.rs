@@ -9,6 +9,7 @@ mod config;
 mod error;
 pub mod install;
 mod posts;
+mod term_write;
 mod terms;
 mod users;
 mod write;
@@ -23,6 +24,7 @@ pub use posts::{
     AttachmentFile, PostList, PostListQuery, PostMeta, PostOrder, PostParents, PostRow, PostTerms,
     RevisionInfo, SlugName, TermRecord,
 };
+pub use term_write::{NewTerm, TermChanges, TermWriteError};
 pub use terms::{TermList, TermListQuery, TermOrder, TermParents, TermRow};
 pub use users::{
     DbUser, PasswordUser, PublicUser, UserList, UserListQuery, UserOrder, UserProfile,

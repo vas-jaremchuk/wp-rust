@@ -20,27 +20,27 @@ use wp_db::{TermListQuery, TermOrder, TermParents, TermRow};
 const EMBED_FIELDS: &[&str] = &["id", "link", "name", "slug", "taxonomy", "_links"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Taxonomy {
+pub(crate) enum Taxonomy {
     Category,
     Tag,
 }
 
 impl Taxonomy {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Category => "category",
             Self::Tag => "post_tag",
         }
     }
 
-    fn rest_base(self) -> &'static str {
+    pub(crate) fn rest_base(self) -> &'static str {
         match self {
             Self::Category => "categories",
             Self::Tag => "tags",
         }
     }
 
-    fn hierarchical(self) -> bool {
+    pub(crate) fn hierarchical(self) -> bool {
         matches!(self, Self::Category)
     }
 
@@ -531,6 +531,43 @@ fn document(term: &TermRow, taxonomy: Taxonomy, view: &View<'_>) -> Value {
     body
 }
 
+/// View document for a term that was just written. `can_modify` sets the
+/// `Allow` list inside `_links`.
+pub(crate) async fn term_body(
+    state: &AppState,
+    taxonomy: Taxonomy,
+    id: i64,
+    can_modify: bool,
+) -> Result<Value, RestError> {
+    let Some(db) = &state.db else {
+        return Err(posts::database_unavailable());
+    };
+    let term = db
+        .term_by_id(taxonomy.name(), id)
+        .await
+        .map_err(database_error)?
+        .ok_or_else(missing_term)?;
+    let parents = if taxonomy.hierarchical() && term.parent > 0 {
+        db.term_parents(taxonomy.name())
+            .await
+            .map_err(database_error)?
+    } else {
+        BTreeMap::new()
+    };
+    let bases = link_bases(db).await?;
+    let view = View {
+        home: &state.site.home(),
+        structure: &bases.structure,
+        category_base: &bases.category_base,
+        tag_base: &bases.tag_base,
+        parents: &parents,
+        can_modify,
+        context: Context::View,
+        fields: None,
+    };
+    Ok(document(&term, taxonomy, &view))
+}
+
 fn ancestor_slugs(parents: &TermParents, mut parent: i64) -> Vec<&str> {
     let mut slugs = Vec::new();
     let mut seen = BTreeSet::new();
@@ -601,7 +638,10 @@ fn term_links(
 /// without `edit_terms`, or a `post` the caller cannot read). POST stays when
 /// `create_item_permissions_check` passes. For tags that cap is `edit_posts`,
 /// so an author who cannot edit terms still gets `Allow: POST`.
-fn collection_allow_header(get_allowed: bool, post_allowed: bool) -> Option<&'static str> {
+pub(crate) fn collection_allow_header(
+    get_allowed: bool,
+    post_allowed: bool,
+) -> Option<&'static str> {
     match (get_allowed, post_allowed) {
         (true, true) => Some("GET, POST"),
         (true, false) => Some("GET"),
@@ -610,7 +650,11 @@ fn collection_allow_header(get_allowed: bool, post_allowed: bool) -> Option<&'st
     }
 }
 
-fn item_methods(found: bool, context_edit: bool, can_modify: bool) -> Option<&'static str> {
+pub(crate) fn item_methods(
+    found: bool,
+    context_edit: bool,
+    can_modify: bool,
+) -> Option<&'static str> {
     if !found {
         return None;
     }
@@ -724,14 +768,14 @@ fn php_int(value: &str) -> i64 {
 /// Categories require `manage_categories`. Tags require `edit_posts`
 /// (`assign_terms`), which is what the terms controller checks for a
 /// non-hierarchical taxonomy.
-fn can_create(taxonomy: Taxonomy, caps: &wp_core::caps::Capabilities) -> bool {
+pub(crate) fn can_create(taxonomy: Taxonomy, caps: &wp_core::caps::Capabilities) -> bool {
     match taxonomy {
         Taxonomy::Category => caps.can("manage_categories"),
         Taxonomy::Tag => caps.can("edit_posts"),
     }
 }
 
-fn can_edit_terms(caps: &wp_core::caps::Capabilities) -> bool {
+pub(crate) fn can_edit_terms(caps: &wp_core::caps::Capabilities) -> bool {
     caps.can("manage_categories")
 }
 
@@ -785,7 +829,7 @@ fn total_pages(total: i64, per_page: i64) -> i64 {
     }
 }
 
-fn missing_term() -> RestError {
+pub(crate) fn missing_term() -> RestError {
     RestError::new(
         "rest_term_invalid",
         "Term does not exist.",
