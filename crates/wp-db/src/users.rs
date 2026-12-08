@@ -10,6 +10,20 @@ use sqlx::mysql::{MySqlArguments, MySqlRow};
 use sqlx::query::Query;
 use wp_core::php::{PhpValue, maybe_unserialize};
 
+/// Login row used to check a password and issue an application password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordUser {
+    pub id: i64,
+    pub login: String,
+    pub password_hash: String,
+    pub nicename: String,
+    pub display_name: String,
+    /// Raw `{prefix}capabilities` meta. Empty when the row is missing.
+    pub capabilities: String,
+    /// Raw `_application_passwords` meta. Empty when the row is missing.
+    pub application_passwords: String,
+}
+
 /// Login identity plus the raw capability and application-password meta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DbUser {
@@ -52,6 +66,22 @@ impl Db {
             return Ok(None);
         }
         self.user_where("user_email", email).await
+    }
+
+    /// `user_login`, including the password hash and the public name fields.
+    pub async fn password_user_by_login(&self, login: &str) -> Result<Option<PasswordUser>, Error> {
+        if login.is_empty() {
+            return Ok(None);
+        }
+        self.password_user_where("user_login", login).await
+    }
+
+    /// `user_email`, including the password hash and the public name fields.
+    pub async fn password_user_by_email(&self, email: &str) -> Result<Option<PasswordUser>, Error> {
+        if email.is_empty() {
+            return Ok(None);
+        }
+        self.password_user_where("user_email", email).await
     }
 
     /// First `meta_value` for `meta_key`, or [`None`] when the row is missing.
@@ -164,6 +194,45 @@ impl Db {
             meta.entry(key).or_insert(value);
         }
         Ok(meta)
+    }
+
+    async fn password_user_where(
+        &self,
+        column: &str,
+        value: &str,
+    ) -> Result<Option<PasswordUser>, Error> {
+        let users = self.table_name("users");
+        let sql = match column {
+            "user_login" => format!(
+                "SELECT CAST(ID AS SIGNED) AS id, user_login AS login, user_pass AS password_hash, \
+                 user_nicename AS nicename, display_name \
+                 FROM {users} WHERE user_login = ? LIMIT 1"
+            ),
+            "user_email" => format!(
+                "SELECT CAST(ID AS SIGNED) AS id, user_login AS login, user_pass AS password_hash, \
+                 user_nicename AS nicename, display_name \
+                 FROM {users} WHERE user_email = ? LIMIT 1"
+            ),
+            _ => return Ok(None),
+        };
+        let Some(row) = sqlx::query(&sql)
+            .bind(value)
+            .fetch_optional(&self.pool)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let id: i64 = row.try_get("id")?;
+        let meta = self.user_auth_meta(id).await?;
+        Ok(Some(PasswordUser {
+            id,
+            login: row.try_get("login")?,
+            password_hash: row.try_get("password_hash")?,
+            nicename: row.try_get("nicename")?,
+            display_name: row.try_get("display_name")?,
+            capabilities: meta.0,
+            application_passwords: meta.1,
+        }))
     }
 
     async fn user_where(&self, column: &str, value: &str) -> Result<Option<DbUser>, Error> {

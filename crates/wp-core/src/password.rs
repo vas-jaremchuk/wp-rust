@@ -52,6 +52,25 @@ pub fn check(password: impl AsRef<[u8]>, hash: &str) -> bool {
     check_bytes(password.as_ref(), hash)
 }
 
+/// `wp_authenticate` trims the password, then `wp_check_password` verifies it.
+///
+/// [`check`] does not trim on the `$wp` path. Login calls this so a password
+/// saved by [`hash`] still matches when the typed password has surrounding
+/// whitespace.
+#[must_use]
+pub fn check_trimmed(password: impl AsRef<[u8]>, hash: &str) -> bool {
+    check(php_trim(password.as_ref()), hash)
+}
+
+/// `wp_fast_hash` for application passwords.
+///
+/// `$generic$` plus unpadded URL-safe base64 of a 30-byte keyed BLAKE2b digest.
+/// A failure of the hash function returns `*`, which never verifies.
+#[must_use]
+pub fn fast_hash(message: impl AsRef<[u8]>) -> String {
+    hash_fast(message.as_ref()).unwrap_or_else(|| "*".to_string())
+}
+
 /// Hash `password` with the WordPress 6.8 scheme.
 ///
 /// The result is `$wp` plus `password_hash` of the standard-base64 HMAC-SHA384
@@ -289,14 +308,12 @@ fn itoa64_char(index: u32) -> char {
 }
 
 fn fast_matches(message: &[u8], hash: &str) -> bool {
-    let Some(computed) = fast_hash(message) else {
-        return false;
-    };
+    let computed = fast_hash(message);
     constant_time_eq(hash.as_bytes(), computed.as_bytes())
 }
 
 /// `wp_fast_hash`: `$generic$` plus unpadded URL-safe base64 of 30-byte keyed BLAKE2b.
-fn fast_hash(message: &[u8]) -> Option<String> {
+fn hash_fast(message: &[u8]) -> Option<String> {
     use digest::Mac as _;
     use digest::consts::U30;
     let mut mac =
@@ -433,6 +450,27 @@ mod tests {
         let ok = hash("a".repeat(4096));
         assert!(ok.starts_with("$wp$2y$10$"));
         assert!(check("a".repeat(4096), &ok));
+    }
+
+    #[test]
+    fn login_trims_and_the_direct_check_does_not() {
+        let hashed = hash(" password ");
+        assert!(check("password", &hashed));
+        assert!(!check(" password ", &hashed));
+        assert!(check_trimmed(" password\t", &hashed));
+        assert!(!check_trimmed("password ", "not-a-hash"));
+    }
+
+    #[test]
+    fn fast_hash_matches_the_fixture_application_password() {
+        assert_eq!(
+            fast_hash("FixtureAppPassword0001"),
+            "$generic$Wl_DY2Tul53WoUWEPMXeKqP47hWuYbDYPi8MkyeE"
+        );
+        assert!(check(
+            "FixtureAppPassword0001",
+            "$generic$Wl_DY2Tul53WoUWEPMXeKqP47hWuYbDYPi8MkyeE"
+        ));
     }
 
     #[test]
