@@ -98,6 +98,9 @@ async fn dispatch(state: &AppState, path: &str, query: &str, headers: &HeaderMap
     if let Some(response) = crate::terms::try_dispatch(state, path, query, headers).await {
         return response;
     }
+    if let Some(response) = crate::passwords::try_dispatch(state, path, query, headers).await {
+        return response;
+    }
     if let Some(response) = crate::users::try_dispatch(state, path, query, headers).await {
         return response;
     }

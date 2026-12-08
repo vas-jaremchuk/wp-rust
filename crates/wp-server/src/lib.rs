@@ -8,9 +8,11 @@ mod error;
 pub mod install_cli;
 mod login;
 mod media;
+mod passwords;
 mod posts;
 mod query;
 mod setup;
+mod term_writes;
 mod terms;
 mod users;
 mod writes;
@@ -24,7 +26,7 @@ use axum::{
     extract::Request,
     extract::State,
     middleware,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -157,18 +159,90 @@ pub fn app(state: AppState) -> Router {
                 .patch(writes::update_page)
                 .delete(writes::delete_page),
         )
-        .route("/wp-json/wp/v2/categories", get(terms::list_categories))
-        .route("/wp-json/wp/v2/categories/", get(terms::list_categories))
-        .route("/wp-json/wp/v2/categories/{id}", get(terms::get_category))
-        .route("/wp-json/wp/v2/categories/{id}/", get(terms::get_category))
-        .route("/wp-json/wp/v2/tags", get(terms::list_tags))
-        .route("/wp-json/wp/v2/tags/", get(terms::list_tags))
-        .route("/wp-json/wp/v2/tags/{id}", get(terms::get_tag))
-        .route("/wp-json/wp/v2/tags/{id}/", get(terms::get_tag))
+        .route(
+            "/wp-json/wp/v2/categories",
+            get(terms::list_categories).post(term_writes::create_category),
+        )
+        .route(
+            "/wp-json/wp/v2/categories/",
+            get(terms::list_categories).post(term_writes::create_category),
+        )
+        .route(
+            "/wp-json/wp/v2/categories/{id}",
+            get(terms::get_category)
+                .post(term_writes::update_category)
+                .put(term_writes::update_category)
+                .patch(term_writes::update_category)
+                .delete(term_writes::delete_category),
+        )
+        .route(
+            "/wp-json/wp/v2/categories/{id}/",
+            get(terms::get_category)
+                .post(term_writes::update_category)
+                .put(term_writes::update_category)
+                .patch(term_writes::update_category)
+                .delete(term_writes::delete_category),
+        )
+        .route(
+            "/wp-json/wp/v2/tags",
+            get(terms::list_tags).post(term_writes::create_tag),
+        )
+        .route(
+            "/wp-json/wp/v2/tags/",
+            get(terms::list_tags).post(term_writes::create_tag),
+        )
+        .route(
+            "/wp-json/wp/v2/tags/{id}",
+            get(terms::get_tag)
+                .post(term_writes::update_tag)
+                .put(term_writes::update_tag)
+                .patch(term_writes::update_tag)
+                .delete(term_writes::delete_tag),
+        )
+        .route(
+            "/wp-json/wp/v2/tags/{id}/",
+            get(terms::get_tag)
+                .post(term_writes::update_tag)
+                .put(term_writes::update_tag)
+                .patch(term_writes::update_tag)
+                .delete(term_writes::delete_tag),
+        )
         .route("/wp-json/wp/v2/users", get(users::list_users))
         .route("/wp-json/wp/v2/users/", get(users::list_users))
         .route("/wp-json/wp/v2/users/me", get(users::current_user))
         .route("/wp-json/wp/v2/users/me/", get(users::current_user))
+        .route(
+            "/wp-json/wp/v2/users/me/application-passwords",
+            get(passwords::list_mine),
+        )
+        .route(
+            "/wp-json/wp/v2/users/me/application-passwords/",
+            get(passwords::list_mine),
+        )
+        .route(
+            "/wp-json/wp/v2/users/me/application-passwords/{uuid}",
+            delete(passwords::delete_mine),
+        )
+        .route(
+            "/wp-json/wp/v2/users/me/application-passwords/{uuid}/",
+            delete(passwords::delete_mine),
+        )
+        .route(
+            "/wp-json/wp/v2/users/{id}/application-passwords",
+            get(passwords::list_user),
+        )
+        .route(
+            "/wp-json/wp/v2/users/{id}/application-passwords/",
+            get(passwords::list_user),
+        )
+        .route(
+            "/wp-json/wp/v2/users/{id}/application-passwords/{uuid}",
+            delete(passwords::delete_user),
+        )
+        .route(
+            "/wp-json/wp/v2/users/{id}/application-passwords/{uuid}/",
+            delete(passwords::delete_user),
+        )
         .route("/wp-json/wp/v2/users/{id}", get(users::get_user))
         .route("/wp-json/wp/v2/users/{id}/", get(users::get_user))
         .route("/wp-json/wp/v2/media", get(media::list_media))
