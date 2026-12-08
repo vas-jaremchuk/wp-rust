@@ -28,10 +28,13 @@ npm --prefix admin run build
 cargo run -p wp-server
 ```
 
-Open `http://127.0.0.1:8080/wp-admin/`, log in with the site username and
-password, and the dashboard shows the site title plus counts of published
-posts, published pages, and draft posts. The application password from login
-stays in `sessionStorage` for that tab and is sent as `Authorization: Basic`.
+Open `http://127.0.0.1:8080/wp-admin/`. On a database that is not installed
+yet, every admin route opens the setup wizard at `/wp-admin/setup` (see
+[Set up from the browser](#set-up-from-the-browser)). After install, log in
+with the site username and password. The dashboard shows the site title plus
+counts of published posts, published pages, and draft posts. The application
+password from login stays in `sessionStorage` for that tab and is sent as
+`Authorization: Basic`.
 
 To work on the UI against a running server, set `WP_ADMIN_ORIGIN` to the Vite
 origin. The dev app calls `http://127.0.0.1:8080` unless `VITE_API_URL` is set.
@@ -91,6 +94,28 @@ install finishes. `/healthz` stays available. A second POST is 409
 `wp_rust_invalid_setup_token`. The password and the token are not written into
 error bodies.
 
+### Set up from the browser
+
+Build the admin once, then start `wp-server` against a database PHP has not
+installed. The process logs one line containing `Setup token:`.
+
+```bash
+npm --prefix admin ci
+npm --prefix admin run build
+DB_NAME=wordpress DB_USER=wp DB_PASSWORD=wp DB_HOST=127.0.0.1:3306 \
+  cargo run -p wp-server
+```
+
+Open `http://127.0.0.1:8080/wp-admin/`. The app sends you to
+`/wp-admin/setup`. On the welcome step, paste the token from that log line.
+Continue, fill in the site title, the site URL (prefilled from the address
+bar), the administrator username, password, and email, and choose search-engine
+visibility and whether to add sample content. Install. The password is kept
+only in the page until the request finishes. The success screen has **Log in**,
+which opens `/wp-admin/login`. Sign in with the username and password you just
+chose. Once the site is installed, `/wp-admin/setup` opens the login screen
+instead of the wizard.
+
 `wp-db`'s `wp-install` binary does the same database work with `--public` and
 `--sample-content 1|0` (sample content defaults to on):
 
@@ -144,7 +169,7 @@ the fixture, not secrets. The same details are in `NORMALISE.md`.
 |---|---|
 | `crates/wp-core` | Domain types and WordPress rules (slugs, hashes, PHP serialization, capabilities); no I/O |
 | `crates/wp-server` | HTTP: REST API routes, auth, and the built admin at `/wp-admin/` |
-| `admin/` | React admin (react-admin): login, dashboard, posts, pages, terms, users |
+| `admin/` | React admin (react-admin): setup wizard, login, dashboard, posts, pages, terms, users |
 | `reference/spec/` | What "compatible" means; the contract every issue is measured against |
 | `fixtures/` | Golden data recorded from a real WordPress (schema, sample content, REST responses) |
 | `.archon/` | Factory configuration |
