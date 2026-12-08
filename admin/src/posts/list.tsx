@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   CreateButton,
   Datagrid,
   FunctionField,
   List,
+  ListContextProvider,
+  Pagination,
   TopToolbar,
   useCreatePath,
   useDataProvider,
@@ -13,6 +15,7 @@ import {
   useRefresh,
   useUnselectAll,
   type Identifier,
+  type ListControllerResult,
   type RaRecord,
 } from "react-admin";
 import { Link } from "react-router-dom";
@@ -21,49 +24,71 @@ import { contentLabel } from "../writeBody";
 import { useCollectedList } from "./collect";
 import {
   ACTION_LABEL,
+  PAGE_LIST_PER_PAGE,
   POST_TABS,
-  canCreatePosts,
+  canCreate,
   canDeletePost,
   canEditPost,
   dateStatusText,
+  defaultPageListFilter,
   defaultPostListFilter,
+  pageListQuery,
+  pageTree,
   postListQuery,
   visibleBulkActions,
   type BulkAction,
   type Caps,
+  type ContentKind,
+  type PageNode,
   type PostRef,
   type TermRef,
 } from "./model";
-import { PostFilterBar, PostStatusTabs } from "./widgets";
+import { PageTitleText, PostFilterBar, PostStatusTabs } from "./widgets";
+
+const POST_PER_PAGE = 20;
+
+/** One choice, so the rows control cannot shrink the hierarchy below the REST page. */
+const pagePagination = <Pagination rowsPerPageOptions={[PAGE_LIST_PER_PAGE]} />;
 
 export function PostList() {
+  return <ResourceList kind="posts" />;
+}
+
+export function PageList() {
+  return <ResourceList kind="pages" />;
+}
+
+function ResourceList({ kind }: { kind: ContentKind }) {
+  const pages = kind === "pages";
   return (
     <List
-      resource="posts"
-      actions={<PostListActions />}
-      filterDefaultValues={defaultPostListFilter}
-      sort={{ field: "date", order: "DESC" }}
-      perPage={20}
+      resource={kind}
+      actions={<ListActions kind={kind} />}
+      filterDefaultValues={pages ? defaultPageListFilter : defaultPostListFilter}
+      sort={pages ? { field: "menu_order", order: "ASC" } : { field: "date", order: "DESC" }}
+      perPage={pages ? PAGE_LIST_PER_PAGE : POST_PER_PAGE}
+      pagination={pages ? pagePagination : undefined}
       exporter={false}
     >
-      <PostListView />
+      <ResourceListView kind={kind} />
     </List>
   );
 }
 
-function PostListActions() {
+function ListActions({ kind }: { kind: ContentKind }) {
   const caps = sessionCaps();
-  return <TopToolbar>{canCreatePosts(caps) ? <CreateButton /> : null}</TopToolbar>;
+  return <TopToolbar>{canCreate(caps, kind) ? <CreateButton /> : null}</TopToolbar>;
 }
 
-function PostListView() {
+function ResourceListView({ kind }: { kind: ContentKind }) {
   const { filterValues, setFilters, data, total, isPending } = useListContext();
+  const pages = kind === "pages";
   const status = typeof filterValues.status === "string" ? filterValues.status : "any";
   const search = typeof filterValues.search === "string" ? filterValues.search : "";
   const categoryId = readCategory(filterValues.categories);
-  const categories = useCollectedList("categories", "name");
+  const categories = useCollectedList("categories", "name", "ASC", {}, !pages);
   const reload = `${total ?? 0}:${(data ?? []).map((row) => String(row.id)).join(",")}`;
-  const counts = useStatusCounts(reload);
+  const counts = useStatusCounts(kind, reload);
   const terms: TermRef[] = categories.rows.map((row) => ({
     id: Number(row.id),
     name: typeof row.name === "string" ? row.name : "",
@@ -71,13 +96,20 @@ function PostListView() {
   }));
 
   const apply = (next: { status?: string; search?: string; categoryId?: number | null }) => {
-    const request = postListQuery({
-      status: next.status ?? status,
-      search: next.search ?? search,
-      categoryId: next.categoryId === undefined ? categoryId : next.categoryId,
-      page: 1,
-      perPage: 20,
-    });
+    const request = pages
+      ? pageListQuery({
+          status: next.status ?? status,
+          search: next.search ?? search,
+          page: 1,
+          perPage: PAGE_LIST_PER_PAGE,
+        })
+      : postListQuery({
+          status: next.status ?? status,
+          search: next.search ?? search,
+          categoryId: next.categoryId === undefined ? categoryId : next.categoryId,
+          page: 1,
+          perPage: POST_PER_PAGE,
+        });
     setFilters(request.filter, request.filter);
   };
 
@@ -86,19 +118,20 @@ function PostListView() {
       <PostStatusTabs current={status} counts={counts} onSelect={(next) => apply({ status: next })} />
       <PostFilterBar
         search={search}
-        categoryId={categoryId}
-        categories={terms}
+        searchLabel={pages ? "Search pages" : "Search posts"}
+        categoryId={pages ? undefined : categoryId}
+        categories={pages ? undefined : terms}
         onSearch={(next) => apply({ search: next })}
-        onCategory={(next) => apply({ categoryId: next })}
+        onCategory={pages ? undefined : (next) => apply({ categoryId: next })}
       />
-      {categories.error ? <p className="login-error">{categories.error}</p> : null}
+      {!pages && categories.error ? <p className="login-error">{categories.error}</p> : null}
       {isPending ? <p>Loading…</p> : null}
-      <PostTable tab={status} />
+      <ResourceTable kind={kind} tab={status} />
     </div>
   );
 }
 
-function PostTable({ tab }: { tab: string }) {
+function ResourceTable({ kind, tab }: { kind: ContentKind; tab: string }) {
   const { data } = useListContext();
   const rows = data ?? [];
   const authorKey = rows.map((row) => (typeof row.author === "number" ? row.author : "")).join(",");
@@ -113,12 +146,15 @@ function PostTable({ tab }: { tab: string }) {
   const authorName = nameMap(authors);
   const categoryName = nameMap(categories);
   const tagName = nameMap(tags);
-  return (
-    <Datagrid bulkActionButtons={<PostBulkActions tab={tab} />} rowClick={false}>
+  const table = (
+    <Datagrid bulkActionButtons={<BulkActions kind={kind} tab={tab} />} rowClick={false}>
         <FunctionField
           label="Title"
-          sortBy="title"
-          render={(record: RaRecord) => <TitleCell record={record} />}
+          sortBy={kind === "pages" ? undefined : "title"}
+          sortable={kind !== "pages"}
+          render={(record: RaRecord) => (
+            <TitleCell kind={kind} record={record} depth={typeof record.depth === "number" ? record.depth : 0} />
+          )}
         />
         <FunctionField
           label="Author"
@@ -130,14 +166,19 @@ function PostTable({ tab }: { tab: string }) {
             return authorName.get(id) ?? `User ${id}`;
           }}
         />
-        <FunctionField
-          label="Categories"
-          render={(record: RaRecord) => termNames(record.categories, categoryName)}
-        />
-        <FunctionField label="Tags" render={(record: RaRecord) => termNames(record.tags, tagName)} />
+        {kind === "posts" ? (
+          <FunctionField
+            label="Categories"
+            render={(record: RaRecord) => termNames(record.categories, categoryName)}
+          />
+        ) : null}
+        {kind === "posts" ? (
+          <FunctionField label="Tags" render={(record: RaRecord) => termNames(record.tags, tagName)} />
+        ) : null}
         <FunctionField
           label="Date"
-          sortBy="date"
+          sortBy={kind === "pages" ? undefined : "date"}
+          sortable={kind !== "pages"}
           render={(record: RaRecord) =>
             dateStatusText(
               typeof record.status === "string" ? record.status : "",
@@ -147,9 +188,38 @@ function PostTable({ tab }: { tab: string }) {
         />
     </Datagrid>
   );
+  if (kind !== "pages") {
+    return table;
+  }
+  return <HierarchicalPages>{table}</HierarchicalPages>;
 }
 
-function TitleCell({ record }: { record?: RaRecord }) {
+function HierarchicalPages({ children }: { children: ReactNode }) {
+  const list = useListContext();
+  const ordered = hierarchicalRecords(list.data);
+  return (
+    <ListContextProvider value={{ ...list, data: ordered } as ListControllerResult}>
+      {children}
+    </ListContextProvider>
+  );
+}
+
+function hierarchicalRecords(rows: RaRecord[] | undefined): RaRecord[] {
+  const records = rows ?? [];
+  const nodes: PageNode[] = records.map((row) => ({
+    id: Number(row.id),
+    title: contentLabel(row),
+    parent: typeof row.parent === "number" ? row.parent : 0,
+    menuOrder: typeof row.menu_order === "number" ? row.menu_order : 0,
+  }));
+  const byId = new Map(records.map((row) => [Number(row.id), row]));
+  return pageTree(nodes).flatMap((node) => {
+    const record = byId.get(node.id);
+    return record ? [{ ...record, depth: node.depth }] : [];
+  });
+}
+
+function TitleCell({ kind, record, depth }: { kind: ContentKind; record?: RaRecord; depth: number }) {
   const createPath = useCreatePath();
   const notify = useNotify();
   const refresh = useRefresh();
@@ -161,23 +231,24 @@ function TitleCell({ record }: { record?: RaRecord }) {
   }
   const author = typeof record.author === "number" ? record.author : 0;
   const status = typeof record.status === "string" ? record.status : "";
-  const editable = canEditPost(caps, userId, author, status);
-  const removable = canDeletePost(caps, userId, author, status);
+  const editable = canEditPost(caps, userId, author, status, kind);
+  const removable = canDeletePost(caps, userId, author, status, kind);
   const label = contentLabel(record);
+  const item = kind === "pages" ? "page" : "post";
   const run = (action: BulkAction) => {
     if (action !== "restore") {
       const question =
         action === "delete"
-          ? "Delete this post permanently? This cannot be undone."
-          : "Move this post to the Trash?";
+          ? `Delete this ${item} permanently? This cannot be undone.`
+          : `Move this ${item} to the Trash?`;
       if (typeof window !== "undefined" && !window.confirm(question)) {
         return;
       }
     }
     const task =
       action === "restore"
-        ? dataProvider.update("posts", { id: record.id, data: { status: "draft" }, previousData: record })
-        : dataProvider.delete("posts", {
+        ? dataProvider.update(kind, { id: record.id, data: { status: "draft" }, previousData: record })
+        : dataProvider.delete(kind, {
             id: record.id,
             previousData: record,
             meta: { force: action === "delete" },
@@ -190,16 +261,17 @@ function TitleCell({ record }: { record?: RaRecord }) {
         refresh();
       },
       (error: unknown) => {
-        notify(error instanceof Error ? error.message : "Could not update the post.", { type: "error" });
+        notify(error instanceof Error ? error.message : `Could not update the ${item}.`, { type: "error" });
       },
     );
   };
+  const title = kind === "pages" ? <PageTitleText depth={depth} title={label} /> : label;
   return (
     <span className="post-title-cell">
       {editable && status !== "trash" ? (
-        <Link to={createPath({ resource: "posts", type: "edit", id: record.id })}>{label}</Link>
+        <Link to={createPath({ resource: kind, type: "edit", id: record.id })}>{title}</Link>
       ) : (
-        label
+        title
       )}
       <span className="row-actions">
         {status !== "trash" && removable ? (
@@ -257,9 +329,10 @@ function idsFromKey(key: string): number[] {
   return [...ids];
 }
 
-function PostBulkActions({ tab }: { tab: string }) {
+function BulkActions({ kind, tab }: { kind: ContentKind; tab: string }) {
   const { selectedIds, data } = useListContext();
-  const resource = "posts";
+  const resource = kind;
+  const item = kind === "pages" ? "pages" : "posts";
   const dataProvider = useDataProvider();
   const notify = useNotify();
   const refresh = useRefresh();
@@ -268,17 +341,17 @@ function PostBulkActions({ tab }: { tab: string }) {
   const caps = sessionCaps();
   const userId = readSession()?.user.id ?? 0;
   const selected = selectedPosts(selectedIds, data);
-  const actions = visibleBulkActions(tab, selected, caps, userId);
+  const actions = visibleBulkActions(tab, selected, caps, userId, kind);
   if (actions.length === 0) {
     return null;
   }
   const run = (action: BulkAction) => {
     const question =
       action === "delete"
-        ? "Delete the selected posts permanently? This cannot be undone."
+        ? `Delete the selected ${item} permanently? This cannot be undone.`
         : action === "trash"
-          ? "Move the selected posts to the Trash?"
-          : "Restore the selected posts?";
+          ? `Move the selected ${item} to the Trash?`
+          : `Restore the selected ${item}?`;
     if (typeof window !== "undefined" && !window.confirm(question)) {
       return;
     }
@@ -287,13 +360,13 @@ function PostBulkActions({ tab }: { tab: string }) {
       selected.map((post) => {
         const previous = (data ?? []).find((row) => String(row.id) === String(post.id)) ?? { id: post.id };
         if (action === "restore") {
-          return dataProvider.update("posts", {
+          return dataProvider.update(resource, {
             id: post.id,
             data: { status: "draft" },
             previousData: previous,
           });
         }
-        return dataProvider.delete("posts", {
+        return dataProvider.delete(resource, {
           id: post.id,
           previousData: previous,
           meta: { force: action === "delete" },
@@ -309,7 +382,7 @@ function PostBulkActions({ tab }: { tab: string }) {
         );
       })
       .catch((error: unknown) => {
-        notify(error instanceof Error ? error.message : "Could not update the posts.", { type: "error" });
+        notify(error instanceof Error ? error.message : `Could not update the ${item}.`, { type: "error" });
         refresh();
       })
       .finally(() => setPending(false));
@@ -325,7 +398,7 @@ function PostBulkActions({ tab }: { tab: string }) {
   );
 }
 
-function useStatusCounts(reload: string): Partial<Record<string, number>> {
+function useStatusCounts(kind: ContentKind, reload: string): Partial<Record<string, number>> {
   const dataProvider = useDataProvider();
   const [counts, setCounts] = useState<Partial<Record<string, number>>>({});
   useEffect(() => {
@@ -334,14 +407,16 @@ function useStatusCounts(reload: string): Partial<Record<string, number>> {
       POST_TABS.map(async (tab) => {
         try {
           const result = await dataProvider.getList(
-            "posts",
-            postListQuery({
-              status: tab.id,
-              search: "",
-              categoryId: null,
-              page: 1,
-              perPage: 1,
-            }),
+            kind,
+            kind === "pages"
+              ? pageListQuery({ status: tab.id, search: "", page: 1, perPage: 1 })
+              : postListQuery({
+                  status: tab.id,
+                  search: "",
+                  categoryId: null,
+                  page: 1,
+                  perPage: 1,
+                }),
           );
           return [tab.id, result.total ?? 0] as const;
         } catch {
@@ -363,7 +438,7 @@ function useStatusCounts(reload: string): Partial<Record<string, number>> {
     return () => {
       cancelled = true;
     };
-  }, [dataProvider, reload]);
+  }, [dataProvider, kind, reload]);
   return counts;
 }
 

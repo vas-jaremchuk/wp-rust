@@ -16,7 +16,7 @@ import {
 } from "react-admin";
 import { fetchSite, readSession } from "../api";
 import { apiBase } from "../config";
-import { rawText } from "../writeBody";
+import { contentLabel, rawText } from "../writeBody";
 import { useCollectedList } from "./collect";
 import {
   canStick,
@@ -25,22 +25,28 @@ import {
   emptyForm,
   formFromRecord,
   offsetSecondsAt,
+  parentCreatesCycle,
   publishLabel,
   statusChoices,
   type Caps,
+  type ContentKind,
   type EditorButton,
   type EditorSnapshot,
+  type PageNode,
   type SaveAction,
   type TermRef,
 } from "./model";
-import { CategoryTree, HtmlEditor, MediaChoices, PostEditorActions, TagTokens } from "./widgets";
+import { CategoryTree, HtmlEditor, MediaChoices, PageParentSelect, PostEditorActions, TagTokens } from "./widgets";
 
 const EMPTY_IDS: number[] = [];
+
+/** Saves that write `parent`. Trash, restore, and delete do not. */
+const PARENT_SAVE: readonly EditorButton[] = ["draft", "publish", "update", "pending"];
 
 export function PostEdit() {
   return (
     <Edit mutationMode="pessimistic" redirect={false}>
-      <PostEditor creating={false} />
+      <PostEditor creating={false} kind="posts" />
     </Edit>
   );
 }
@@ -48,12 +54,30 @@ export function PostEdit() {
 export function PostCreate() {
   return (
     <Create redirect="list">
-      <PostEditor creating />
+      <PostEditor creating kind="posts" />
     </Create>
   );
 }
 
-function PostEditor({ creating }: { creating: boolean }) {
+export function PageEdit() {
+  return (
+    <Edit mutationMode="pessimistic" redirect={false}>
+      <PostEditor creating={false} kind="pages" />
+    </Edit>
+  );
+}
+
+export function PageCreate() {
+  return (
+    <Create redirect="list">
+      <PostEditor creating kind="pages" />
+    </Create>
+  );
+}
+
+const PAGE_PARENT_FILTER = { status: "any", context: "view" };
+
+function PostEditor({ creating, kind }: { creating: boolean; kind: ContentKind }) {
   const record = useRecordContext();
   const recordRef = useRef(record);
   recordRef.current = record;
@@ -74,7 +98,9 @@ function PostEditor({ creating }: { creating: boolean }) {
   const [update] = useUpdate();
   const [create] = useCreate();
   const [remove] = useDelete();
-  const categories = useCollectedList("categories", "name");
+  const pages = kind === "pages";
+  const categories = useCollectedList("categories", "name", "ASC", {}, !pages);
+  const pageCatalog = useCollectedList("pages", "menu_order", "ASC", PAGE_PARENT_FILTER, pages);
   const mediaCollected = useCollectedList("media", "date", "DESC");
 
   useEffect(() => {
@@ -135,12 +161,21 @@ function PostEditor({ creating }: { creating: boolean }) {
 
   const author =
     !creating && record && typeof record.author === "number" ? record.author : userId;
+  const pageId = !creating && record && typeof record.id === "number" ? record.id : null;
+  const pageNodes = pageNodesFrom(pageCatalog.rows);
+  // Hold saves until the parent tree has loaded. A failed load still allows a save:
+  // the notice shows the error, and the stored parent is left unchanged.
+  const parentsLoaded = !pages || pageCatalog.ready;
+  const parentsKnown = parentsLoaded && pageCatalog.error === null;
+  const ancestorError =
+    parentsKnown && pageId !== null && parentCreatesCycle(pageNodes, pageId, form.parent);
   const buttons = editorButtons({
     creating,
     status: form.status,
     caps,
     userId,
     author,
+    kind,
   });
   const terms = categories.rows.map(termRef);
   const tags = form.tags.map((id) => ({
@@ -150,9 +185,17 @@ function PostEditor({ creating }: { creating: boolean }) {
   const media = mediaItems(mediaCollected.rows, featured);
 
   const onAction = (button: EditorButton) => {
+    if (!parentsLoaded && PARENT_SAVE.includes(button)) {
+      return;
+    }
+    if (PARENT_SAVE.includes(button) && ancestorError) {
+      notify("A page cannot be its own ancestor.", { type: "error" });
+      return;
+    }
     if (button === "trash" || button === "delete") {
       const force = button === "delete";
-      const label = force ? "Delete this post permanently?" : "Move this post to the Trash?";
+      const item = pages ? "page" : "post";
+      const label = force ? `Delete this ${item} permanently?` : `Move this ${item} to the Trash?`;
       if (typeof window !== "undefined" && !window.confirm(label)) {
         return;
       }
@@ -161,12 +204,12 @@ function PostEditor({ creating }: { creating: boolean }) {
       }
       setPending(true);
       remove(
-        "posts",
+        kind,
         { id: record.id, previousData: record, meta: { force } },
         {
           onSuccess: () => {
             notify(force ? "Deleted" : "Moved to the Trash", { type: "info" });
-            redirect("list", "posts");
+            redirect("list", kind);
           },
           onError: (error: unknown) => {
             notify(error instanceof Error ? error.message : "Could not delete.", { type: "error" });
@@ -176,16 +219,16 @@ function PostEditor({ creating }: { creating: boolean }) {
       );
       return;
     }
-    const payload = editorSavePayload(button, form, caps, Date.now(), offset);
+    const payload = editorSavePayload(button, form, caps, Date.now(), offset, kind);
     setPending(true);
     if (creating) {
       create(
-        "posts",
+        kind,
         { data: payload },
         {
           onSuccess: () => {
-            notify(savedMessage(button, payload), { type: "info" });
-            redirect("list", "posts");
+            notify(savedMessage(kind, button, payload), { type: "info" });
+            redirect("list", kind);
           },
           onError: (error: unknown) => {
             notify(error instanceof Error ? error.message : "Could not save.", { type: "error" });
@@ -200,11 +243,11 @@ function PostEditor({ creating }: { creating: boolean }) {
       return;
     }
     update(
-      "posts",
+      kind,
       { id: record.id, data: payload, previousData: record },
       {
         onSuccess: () => {
-          notify(savedMessage(button, payload), { type: "info" });
+          notify(savedMessage(kind, button, payload), { type: "info" });
           setPending(false);
           refresh();
         },
@@ -309,7 +352,7 @@ function PostEditor({ creating }: { creating: boolean }) {
               disabled={form.status === "trash"}
               onChange={(event) => setForm({ ...form, status: event.target.value })}
             >
-              {statusChoices(caps, form.status).map((choice) => (
+              {statusChoices(caps, form.status, kind).map((choice) => (
                 <option key={choice.value} value={choice.value}>
                   {choice.label}
                 </option>
@@ -336,7 +379,7 @@ function PostEditor({ creating }: { creating: boolean }) {
               }}
             />
           </label>
-          {canStick(caps) ? (
+          {canStick(caps, kind) ? (
             <label className="post-check">
               <input
                 type="checkbox"
@@ -347,17 +390,50 @@ function PostEditor({ creating }: { creating: boolean }) {
               Stick to the top of the blog
             </label>
           ) : null}
-          {form.password ? (
+          {!pages && form.password ? (
             <p className="post-muted">This post has a password, so it cannot be sticky.</p>
           ) : null}
-          {categories.error ? <p className="login-error">{categories.error}</p> : null}
+          {!pages && categories.error ? <p className="login-error">{categories.error}</p> : null}
           <PostEditorActions
             buttons={buttons}
             publishLabel={publishLabel(form.status, form.date, form.dateDirty, Date.now(), offset)}
             pending={pending}
+            disabledButtons={parentsLoaded ? undefined : PARENT_SAVE}
             onAction={onAction}
           />
         </section>
+        {pages ? (
+          <section>
+            <h2>Page attributes</h2>
+            {pageCatalog.error ? <p className="login-error">{pageCatalog.error}</p> : null}
+            {parentsKnown ? (
+              <PageParentSelect
+                pages={pageNodes}
+                pageId={pageId}
+                parentId={form.parent}
+                onChange={(parent) => setForm((current) => (current ? { ...current, parent } : current))}
+              />
+            ) : pageCatalog.error ? null : (
+              <p className="post-muted">Loading pages…</p>
+            )}
+            <label>
+              Order
+              <input
+                type="number"
+                value={form.menuOrder}
+                onChange={(event) => {
+                  const parsed = Number(event.target.value);
+                  setForm((current) =>
+                    current
+                      ? { ...current, menuOrder: Number.isFinite(parsed) ? Math.trunc(parsed) : 0 }
+                      : current,
+                  );
+                }}
+              />
+            </label>
+          </section>
+        ) : (
+        <>
         <section>
           <h2>Categories</h2>
           <CategoryTree
@@ -388,6 +464,8 @@ function PostEditor({ creating }: { creating: boolean }) {
             onAdd={addTag}
           />
         </section>
+        </>
+        )}
         <section>
           <h2>Featured image</h2>
           {mediaCollected.error ? <p className="login-error">{mediaCollected.error}</p> : null}
@@ -415,7 +493,7 @@ function PostEditor({ creating }: { creating: boolean }) {
   );
 }
 
-function savedMessage(action: SaveAction, payload: Record<string, unknown>): string {
+function savedMessage(kind: ContentKind, action: SaveAction, payload: Record<string, unknown>): string {
   if (action === "draft") {
     return "Draft saved";
   }
@@ -431,7 +509,16 @@ function savedMessage(action: SaveAction, payload: Record<string, unknown>): str
   if (action === "publish") {
     return "Published";
   }
-  return "Post updated";
+  return kind === "pages" ? "Page updated" : "Post updated";
+}
+
+function pageNodesFrom(rows: RaRecord[]): PageNode[] {
+  return rows.map((row) => ({
+    id: Number(row.id),
+    title: contentLabel(row),
+    parent: typeof row.parent === "number" ? row.parent : 0,
+    menuOrder: typeof row.menu_order === "number" ? row.menu_order : 0,
+  }));
 }
 
 function termRef(row: RaRecord): TermRef {

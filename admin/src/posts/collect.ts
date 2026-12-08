@@ -6,12 +6,23 @@ export function useCollectedList(
   resource: string,
   sortField: string,
   order: "ASC" | "DESC" = "ASC",
-): { rows: RaRecord[]; error: string | null } {
+  filter: Record<string, unknown> = {},
+  enabled = true,
+): { rows: RaRecord[]; error: string | null; ready: boolean } {
   const dataProvider = useDataProvider();
   const [rows, setRows] = useState<RaRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // A disabled collection is ready immediately. An enabled one is not, until the
+  // first request settles, so a page save cannot run before the parent tree exists.
+  const [ready, setReady] = useState(!enabled);
+  const filterKey = JSON.stringify(filter);
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
     let cancelled = false;
+    setReady(false);
+    const parsed = JSON.parse(filterKey) as Record<string, unknown>;
     (async () => {
       try {
         const collected: RaRecord[] = [];
@@ -21,7 +32,7 @@ export function useCollectedList(
           const result = await dataProvider.getList(resource, {
             pagination: { page, perPage: 100 },
             sort: { field: sortField, order },
-            filter: {},
+            filter: parsed,
           });
           collected.push(...result.data);
           total = result.total ?? collected.length;
@@ -30,16 +41,18 @@ export function useCollectedList(
         if (!cancelled) {
           setRows(collected);
           setError(null);
+          setReady(true);
         }
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Could not load.");
+          setReady(true);
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [dataProvider, resource, sortField, order]);
-  return { rows, error };
+  }, [dataProvider, resource, sortField, order, filterKey, enabled]);
+  return { rows, error, ready };
 }
