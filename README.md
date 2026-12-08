@@ -140,6 +140,41 @@ MariaDB 11.4, installs with the command above, then runs `wp core is-installed`,
 `wordpress:cli-php8.3` image. Docker is required. The admin password in that
 script is `password`, the same fixture login, not a secret.
 
+## End-to-end admin test
+
+`scripts/ci-admin.sh` builds the admin and `wp-server`, then runs the Playwright
+journey in `admin/e2e/` in Chromium. The browser reads the setup token from
+the server log, finishes the setup wizard, logs in, creates a category, a tag,
+and a post that uses both, publishes it, and checks
+`/wp-json/wp/v2/posts`. It then edits and trashes that post, creates a page
+with a parent, and logs out. The script exits non-zero if any of that fails.
+
+Node.js 24 is required. The script downloads the Playwright Chromium build on
+first run.
+
+With Docker (Docker Desktop, OrbStack, or the Linux engine), and without
+`WP_TEST_DATABASE_URL`, the script starts MariaDB 11.4 on an empty database,
+bound to `127.0.0.1` only, and removes that container when it exits, including
+after a failure.
+
+When `WP_TEST_DATABASE_URL` is set (`mysql://user:password@host:port/database`),
+the script does not start a database container. It creates an empty database
+named `wp_rust_admin_e2e` on that server when the login is allowed to, and
+drops it afterwards. When that login cannot create a database, and the named
+database already has tables, it installs with a throwaway table prefix and
+drops those tables afterwards. Existing tables under the URL's database name
+are left in place. A `mysql` or `mariadb` client on `PATH` is used for that
+cleanup; otherwise the script runs the client from the `mariadb:11.4` image,
+which needs Docker.
+
+```bash
+scripts/ci-admin.sh
+WP_TEST_DATABASE_URL=mysql://wp:wp@127.0.0.1:3306/wordpress_test scripts/ci-admin.sh
+```
+
+The administrator password in that run is `E2e-pass-word-1`. It is a fixture,
+like the passwords in `scripts/fixtures/record.sh`, not a secret.
+
 ## Fixtures
 
 `fixtures/wp-6.8/` is a recording of WordPress 6.8 on MariaDB 11.4: table
