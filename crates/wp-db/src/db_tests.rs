@@ -84,12 +84,12 @@ async fn reads_raw_options_and_skips_autoload_off() {
 }
 
 #[tokio::test]
-async fn custom_prefix_reads_wpx_tables() {
-    let Some(db) = fixture("wpx_").await else {
+async fn custom_prefix_reads_wpy_tables() {
+    let Some(db) = fixture("wpy_").await else {
         return;
     };
-    assert_eq!(db.prefix(), "wpx_");
-    assert_eq!(db.options_table(), "wpx_options");
+    assert_eq!(db.prefix(), "wpy_");
+    assert_eq!(db.options_table(), "wpy_options");
     assert_eq!(
         db.option("blogname").await.unwrap().as_deref(),
         Some("wp-rust fixtures")
