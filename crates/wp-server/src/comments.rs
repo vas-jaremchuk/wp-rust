@@ -52,7 +52,7 @@ pub async fn get_comment(
     request: Request,
 ) -> Response {
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(&state.site.home, posts::no_route(), None);
+        return fail(&state.site.home(), posts::no_route(), None);
     }
     one(
         &state,
@@ -82,10 +82,10 @@ async fn dispatch(state: &AppState, rest: &str, query: &str, headers: &HeaderMap
         return collection(state, query, headers).await;
     }
     let Some(id) = rest.strip_prefix('/') else {
-        return fail(&state.site.home, posts::no_route(), None);
+        return fail(&state.site.home(), posts::no_route(), None);
     };
     if id.is_empty() || id.contains('/') || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(&state.site.home, posts::no_route(), None);
+        return fail(&state.site.home(), posts::no_route(), None);
     }
     one(state, id, query, headers).await
 }
@@ -140,7 +140,7 @@ pub(crate) async fn embed_for_post(
 }
 
 async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let principal = match posts::principal(state, headers).await {
         Ok(principal) => principal,
         Err(err) => return fail(&home, err, None),
@@ -204,7 +204,7 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
 }
 
 async fn one(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let parsed = match query::parse_item(query) {
         Ok(parsed) => parsed,
         Err(err) => return fail(&home, err, None),
@@ -308,10 +308,11 @@ async fn render_all(
         .map_err(database_error)?
         .unwrap_or_default();
     let avatars = avatar_options(db).await?;
+    let site = state.site.get();
     let view = CommentView {
         structure: &structure,
         avatars: &avatars,
-        home: &state.site.home,
+        home: &site.home,
         context,
         fields,
         principal,

@@ -60,7 +60,7 @@ pub async fn delete_page(
 }
 
 async fn create(state: AppState, request: Request, kind: PostKind) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let headers = request.headers().clone();
     let principal = match posts::principal(&state, &headers).await {
         Ok(principal) => principal,
@@ -117,7 +117,7 @@ async fn create(state: AppState, request: Request, kind: PostKind) -> Response {
 }
 
 async fn update(state: AppState, id: String, request: Request, kind: PostKind) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     if !numeric_id(&id) {
         return posts::fail(&home, posts::no_route(), None);
     }
@@ -189,7 +189,7 @@ async fn update(state: AppState, id: String, request: Request, kind: PostKind) -
 }
 
 async fn delete(state: AppState, id: String, request: Request, kind: PostKind) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     if !numeric_id(&id) {
         return posts::fail(&home, posts::no_route(), None);
     }
@@ -375,7 +375,7 @@ async fn prepare_input(
         now_gmt,
         now_unix,
         permalink_structure: structure,
-        home: state.site.home.clone(),
+        home: state.site.home(),
         default_category: category,
         default_comment_status: comment,
         default_ping_status: ping,

@@ -54,7 +54,7 @@ impl FromRequestParts<AppState> for Principal {
     ) -> Result<Self, Self::Rejection> {
         match resolve(state.db.as_ref(), &parts.headers).await {
             Ok(principal) => Ok(principal),
-            Err(err) => Err(reject(&state.site.home, err)),
+            Err(err) => Err(reject(&state.site.home(), err)),
         }
     }
 }

@@ -137,6 +137,45 @@ pub async fn align_user_prefix(db: &Db) -> Result<(), Error> {
     Ok(())
 }
 
+/// Drops the core WordPress tables for `db`'s prefix. Missing tables are ignored.
+///
+/// The prefix was validated when the pool was opened, so it is safe to
+/// interpolate. Callers use this to start an install test from an empty prefix.
+pub async fn drop_tables(db: &Db) -> Result<(), Error> {
+    for table in FIXTURE_TABLES {
+        let name = format!("{}{table}", db.prefix());
+        sqlx::raw_sql(&format!("DROP TABLE IF EXISTS `{name}`"))
+            .execute(db.pool())
+            .await?;
+    }
+    Ok(())
+}
+
+/// Inserts or updates one row in the options table.
+///
+/// `name` and `value` are bound parameters. A new row is stored with autoload
+/// `off`.
+pub async fn set_option(db: &Db, name: &str, value: &str) -> Result<(), Error> {
+    let table = db.table_name("options");
+    let update = format!("UPDATE `{table}` SET option_value = ? WHERE option_name = ?");
+    let result = sqlx::query(&update)
+        .bind(value)
+        .bind(name)
+        .execute(db.pool())
+        .await?;
+    if result.rows_affected() > 0 {
+        return Ok(());
+    }
+    let insert =
+        format!("INSERT INTO `{table}` (option_name, option_value, autoload) VALUES (?, ?, 'off')");
+    sqlx::query(&insert)
+        .bind(name)
+        .bind(value)
+        .execute(db.pool())
+        .await?;
+    Ok(())
+}
+
 async fn fixture_state(url: &str) -> Result<&FixtureState, Error> {
     let url = url.to_string();
     STATE

@@ -216,6 +216,48 @@ pub fn show_avatars(stored: Option<&str>) -> bool {
     matches!(stored, Some(value) if !value.is_empty() && value != "0")
 }
 
+/// `sanitize_user` with `$strict = true`.
+///
+/// Keeps ASCII letters, digits, space, and `_ . - @`. Trims and collapses
+/// whitespace. `remove_accents` and the `sanitize_user` filter are not applied.
+#[must_use]
+pub fn sanitize_user(raw: &str) -> String {
+    let mut filtered = String::new();
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '_' | '.' | '-' | '@') {
+            filtered.push(ch);
+        }
+    }
+    let mut collapsed = String::new();
+    let mut pending_space = false;
+    for ch in filtered.trim().chars() {
+        if ch == ' ' {
+            pending_space = !collapsed.is_empty();
+        } else {
+            if pending_space {
+                collapsed.push(' ');
+            }
+            pending_space = false;
+            collapsed.push(ch);
+        }
+    }
+    collapsed
+}
+
+/// `validate_username`: strict [`sanitize_user`] leaves the name unchanged, and
+/// PHP `empty()` is false for the result. `"0"` is empty in PHP, so it is
+/// rejected. The installer form uses this before it creates the account.
+#[must_use]
+pub fn validate_username(username: &str) -> bool {
+    let sanitized = sanitize_user(username);
+    !php_empty(&sanitized) && sanitized == username
+}
+
+/// PHP `empty()` for a string. Only `""` and `"0"` are empty.
+fn php_empty(value: &str) -> bool {
+    value.is_empty() || value == "0"
+}
+
 /// PHP `trim`: space, tab, LF, VT, CR, and NUL.
 fn php_trim(value: &str) -> &str {
     value.trim_matches(|ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{000b}' | '\0'))
@@ -325,6 +367,19 @@ mod tests {
         assert!(!show_avatars(Some("0")));
         assert!(!show_avatars(None));
         assert!(show_avatars(Some("false")));
+    }
+
+    #[test]
+    fn validate_username_matches_strict_sanitize_user() {
+        assert!(validate_username("admin"));
+        assert!(validate_username("Ada Lovelace"));
+        assert_eq!(sanitize_user(" admin! "), "admin");
+        assert!(!validate_username("admin!"));
+        assert!(!validate_username(" admin"));
+        assert!(!validate_username(""));
+        assert!(!validate_username("0"));
+        assert!(validate_username("00"));
+        assert!(!validate_username("!!!"));
     }
 
     #[test]
