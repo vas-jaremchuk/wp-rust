@@ -96,6 +96,49 @@ pub fn remove_password(raw: &str, uuid: &str) -> Option<String> {
     String::from_utf8(serialize(&PhpValue::Array(items))).ok()
 }
 
+/// One application password the REST API may return. The stored hash is omitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPassword {
+    pub uuid: String,
+    pub app_id: String,
+    pub name: String,
+    pub created: i64,
+    /// `None` when `last_used` is missing, null, or `0` (PHP false).
+    pub last_used: Option<i64>,
+    /// `None` when `last_ip` is missing, null, or empty.
+    pub last_ip: Option<String>,
+}
+
+/// Public rows of `_application_passwords`, in stored order.
+///
+/// A value WordPress would not treat as an array is an empty list. Rows
+/// without a uuid are skipped. The password hash is not copied.
+#[must_use]
+pub fn list_passwords(raw: &str) -> Vec<StoredPassword> {
+    password_items(raw)
+        .into_iter()
+        .filter_map(|(_, item)| {
+            let PhpValue::Array(fields) = item else {
+                return None;
+            };
+            let uuid = field_str(&fields, "uuid").unwrap_or_default();
+            if uuid.is_empty() {
+                return None;
+            }
+            let last_used = field_int(&fields, "last_used").filter(|used| *used != 0);
+            let last_ip = field_str(&fields, "last_ip").filter(|ip| !ip.is_empty());
+            Some(StoredPassword {
+                uuid,
+                app_id: field_str(&fields, "app_id").unwrap_or_default(),
+                name: field_str(&fields, "name").unwrap_or_default(),
+                created: field_int(&fields, "created").unwrap_or(0),
+                last_used,
+                last_ip,
+            })
+        })
+        .collect()
+}
+
 /// The stored list, or an empty list when WordPress would not treat it as an array.
 fn password_items(raw: &str) -> Vec<(PhpKey, PhpValue)> {
     if raw.is_empty() {
@@ -203,6 +246,18 @@ mod tests {
             Some("00000000-0000-4000-8000-000000000001")
         );
         assert!(matching_uuid(STORED, "nope").is_none());
+    }
+
+    #[test]
+    fn list_omits_the_hash_and_null_usage() {
+        let rows = list_passwords(STORED);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].uuid, "00000000-0000-4000-8000-000000000001");
+        assert_eq!(rows[0].name, "fixture");
+        assert_eq!(rows[0].created, 1_705_312_800);
+        assert_eq!(rows[0].last_used, None);
+        assert_eq!(rows[0].last_ip, None);
+        assert!(list_passwords("not-an-array").is_empty());
     }
 
     #[test]

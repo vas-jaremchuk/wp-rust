@@ -31,3 +31,12 @@ Behaviour reference: WordPress 6.8 `wp-includes/rest-api/endpoints/*`. Golden re
 - Unique slugs as `wp_unique_post_slug`; `post_modified`/`post_modified_gmt` updated;
   `post_name` from `sanitize_title`.
 - 401 `rest_cannot_create` / 403 `rest_cannot_edit` as WordPress returns them.
+- `POST /wp/v2/categories` needs `manage_categories`. `POST /wp/v2/tags` needs `edit_posts`.
+  `POST|PUT|PATCH` and `DELETE` on an item need `manage_categories`.
+- `DELETE` without `force=true` is 501 `rest_trash_not_supported`. Deleting a category
+  moves its children up. A post whose only category was the deleted one is
+  reassigned to `default_category`; a post that also has another category keeps
+  the others. The default category itself cannot be deleted.
+- `GET /wp/v2/users/me/application-passwords` lists the caller's rows (no password
+  hash). `DELETE /wp/v2/users/me/application-passwords/{uuid}` revokes one. A caller
+  may also use a numeric user id when they can `edit_user` that user.
