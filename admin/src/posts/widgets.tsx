@@ -4,7 +4,11 @@ import {
   POST_TABS,
   categoryTree,
   cleanHtml,
+  pageTree,
+  parentChoices,
+  parentCreatesCycle,
   type EditorButton,
+  type PageNode,
   type TermRef,
 } from "./model";
 
@@ -42,16 +46,18 @@ export function PostStatusTabs({
 
 export function PostFilterBar({
   search,
-  categoryId,
+  categoryId = null,
   categories,
   onSearch,
   onCategory,
+  searchLabel = "Search posts",
 }: {
   search: string;
-  categoryId: number | null;
-  categories: TermRef[];
+  categoryId?: number | null;
+  categories?: TermRef[];
   onSearch: (search: string) => void;
-  onCategory: (categoryId: number | null) => void;
+  onCategory?: (categoryId: number | null) => void;
+  searchLabel?: string;
 }) {
   const [text, setText] = useState(search);
   useEffect(() => {
@@ -66,31 +72,111 @@ export function PostFilterBar({
       }}
     >
       <label>
-        Search posts
+        {searchLabel}
         <input
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
       </label>
       <button type="submit">Search</button>
+      {categories && onCategory ? (
+        <label>
+          Category
+          <select
+            value={categoryId ?? ""}
+            onChange={(event) => {
+              const next = event.target.value;
+              onCategory(next === "" ? null : Number(next));
+            }}
+          >
+            <option value="">All categories</option>
+            {categoryTree(categories).map((term) => (
+              <option key={term.id} value={term.id}>
+                {`${"\u00a0".repeat(term.depth * 2)}${term.name}`}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+    </form>
+  );
+}
+
+const INDENT = "\u00a0\u00a0\u00a0";
+
+/** Nested page titles in menu order. The pages list indents with the same depth. */
+export function PageOutline({ pages }: { pages: PageNode[] }) {
+  return (
+    <ul className="page-outline">
+      {pageTree(pages).map((page) => (
+        <li key={page.id} data-depth={page.depth} style={{ paddingLeft: page.depth * 16 }}>
+          {page.title}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function PageTitleText({ depth, title }: { depth: number; title: string }) {
+  return (
+    <span className="page-title" data-depth={depth} style={depth > 0 ? { paddingLeft: depth * 16 } : undefined}>
+      {title}
+    </span>
+  );
+}
+
+/**
+ * Parent dropdown. The page and its descendants are not listed.
+ * A stored parent that would make the page its own ancestor is rejected in the UI.
+ */
+export function PageParentSelect({
+  pages,
+  pageId,
+  parentId,
+  onChange,
+}: {
+  pages: PageNode[];
+  pageId: number | null;
+  parentId: number;
+  onChange: (parentId: number) => void;
+}) {
+  const choices = parentChoices(pages, pageId);
+  const allowed = new Set(choices.map((page) => page.id));
+  const invalid =
+    parentId > 0 &&
+    pageId !== null &&
+    pageId > 0 &&
+    (parentId === pageId || (!allowed.has(parentId) && parentCreatesCycle(pages, pageId, parentId)));
+  // A stored parent that is not in this list (trashed, or past the loaded pages) stays
+  // selected. Showing "(no parent)" there would save a different parent than the one on screen.
+  const retained = parentId > 0 && !allowed.has(parentId) && !invalid;
+  const value = parentId > 0 && (allowed.has(parentId) || retained) ? String(parentId) : "";
+  return (
+    <div className="page-parent">
       <label>
-        Category
+        Parent
         <select
-          value={categoryId ?? ""}
+          aria-label="Parent"
+          value={value}
           onChange={(event) => {
-            const next = event.target.value;
-            onCategory(next === "" ? null : Number(next));
+            const next = event.target.value === "" ? 0 : Number(event.target.value);
+            if (pageId !== null && pageId > 0 && parentCreatesCycle(pages, pageId, next)) {
+              return;
+            }
+            onChange(next);
           }}
         >
-          <option value="">All categories</option>
-          {categoryTree(categories).map((term) => (
-            <option key={term.id} value={term.id}>
-              {`${"\u00a0".repeat(term.depth * 2)}${term.name}`}
+          <option value="">(no parent)</option>
+          {retained ? <option value={parentId}>{`Page ${parentId}`}</option> : null}
+          {choices.map((page) => (
+            <option key={page.id} value={page.id}>
+              {`${INDENT.repeat(page.depth)}${page.title}`}
             </option>
           ))}
         </select>
       </label>
-    </form>
+      {invalid ? <p className="login-error">A page cannot be its own ancestor.</p> : null}
+    </div>
   );
 }
 
@@ -98,12 +184,15 @@ export function PostEditorActions({
   buttons,
   publishLabel,
   pending,
+  disabledButtons,
   onAction,
 }: {
   buttons: EditorButton[];
   /** Label for the publish button: Publish, Schedule, Save as private, or Save as pending. */
   publishLabel: string;
   pending: boolean;
+  /** Buttons that stay disabled while `pending` is false. Trash and delete are left out. */
+  disabledButtons?: readonly EditorButton[];
   onAction: (button: EditorButton) => void;
 }) {
   if (buttons.length === 0) {
@@ -116,7 +205,7 @@ export function PostEditorActions({
           key={button}
           type="button"
           className={button === "publish" || button === "update" ? "is-primary" : undefined}
-          disabled={pending}
+          disabled={pending || disabledButtons?.includes(button) === true}
           onClick={() => onAction(button)}
         >
           {button === "publish" ? publishLabel : ACTION_LABEL[button]}

@@ -1,7 +1,10 @@
 import { rawText } from "../writeBody";
 
-/** Caps the posts screens consult. A missing or false entry is denied. */
+/** Caps the posts and pages screens consult. A missing or false entry is denied. */
 export type Caps = Record<string, boolean>;
+
+/** Built-in type these screens edit. Pages use the `*_pages` primitive caps. */
+export type ContentKind = "posts" | "pages";
 
 export type SaveAction = "draft" | "publish" | "update" | "pending" | "restore";
 
@@ -57,8 +60,21 @@ export type EditorSnapshot = {
   tags: number[];
   featuredMedia: number;
   password: string;
+  /** Page parent. `0` is the top level. Posts leave this at `0`. */
+  parent: number;
+  /** Page `menu_order`. Posts leave this at `0`. */
+  menuOrder: number;
   creating: boolean;
 };
+
+export type PageNode = {
+  id: number;
+  title: string;
+  parent: number;
+  menuOrder: number;
+};
+
+export type PageRow = PageNode & { depth: number };
 
 export type PostRef = { id: number; author: number; status: string };
 
@@ -81,27 +97,46 @@ export function can(caps: Caps, name: string): boolean {
   return caps[name] === true;
 }
 
+export function canCreate(caps: Caps, kind: ContentKind = "posts"): boolean {
+  return can(caps, typeCaps(kind).edit);
+}
+
 export function canCreatePosts(caps: Caps): boolean {
-  return can(caps, "edit_posts");
+  return canCreate(caps, "posts");
 }
 
-export function canPublish(caps: Caps): boolean {
-  return can(caps, "publish_posts");
+export function canPublish(caps: Caps, kind: ContentKind = "posts"): boolean {
+  return can(caps, typeCaps(kind).publish);
 }
 
-/** Sticky needs `publish_posts` or `edit_others_posts`, matching the write handler. */
-export function canStick(caps: Caps): boolean {
+/** Sticky needs `publish_posts` or `edit_others_posts`, matching the write handler. Pages have no sticky flag. */
+export function canStick(caps: Caps, kind: ContentKind = "posts"): boolean {
+  if (kind !== "posts") {
+    return false;
+  }
   return can(caps, "publish_posts") || can(caps, "edit_others_posts");
 }
 
-/** `map_meta_cap` for `edit_post` on the built-in post type. */
-export function canEditPost(caps: Caps, userId: number, author: number, status: string): boolean {
-  return allows(caps, editCaps(userId, author, status));
+/** `map_meta_cap` for `edit_post` / `edit_page`. */
+export function canEditPost(
+  caps: Caps,
+  userId: number,
+  author: number,
+  status: string,
+  kind: ContentKind = "posts",
+): boolean {
+  return allows(caps, editCaps(kind, userId, author, status));
 }
 
-/** `map_meta_cap` for `delete_post` on the built-in post type. */
-export function canDeletePost(caps: Caps, userId: number, author: number, status: string): boolean {
-  return allows(caps, deleteCaps(userId, author, status));
+/** `map_meta_cap` for `delete_post` / `delete_page`. */
+export function canDeletePost(
+  caps: Caps,
+  userId: number,
+  author: number,
+  status: string,
+  kind: ContentKind = "posts",
+): boolean {
+  return allows(caps, deleteCaps(kind, userId, author, status));
 }
 
 export function editorButtons(input: {
@@ -110,29 +145,31 @@ export function editorButtons(input: {
   caps: Caps;
   userId: number;
   author: number;
+  kind?: ContentKind;
 }): EditorButton[] {
   const { creating, status, caps, userId, author } = input;
+  const kind = input.kind ?? "posts";
   if (creating) {
-    if (!canCreatePosts(caps)) {
+    if (!canCreate(caps, kind)) {
       return [];
     }
-    return canPublish(caps) ? ["draft", "publish"] : ["draft", "pending"];
+    return canPublish(caps, kind) ? ["draft", "publish"] : ["draft", "pending"];
   }
   if (status === "trash") {
     const buttons: EditorButton[] = [];
-    if (canEditPost(caps, userId, author, status)) {
+    if (canEditPost(caps, userId, author, status, kind)) {
       buttons.push("restore");
     }
-    if (canDeletePost(caps, userId, author, status)) {
+    if (canDeletePost(caps, userId, author, status, kind)) {
       buttons.push("delete");
     }
     return buttons;
   }
-  if (!canEditPost(caps, userId, author, status)) {
+  if (!canEditPost(caps, userId, author, status, kind)) {
     return [];
   }
   const buttons: EditorButton[] = ["draft"];
-  if (canPublish(caps)) {
+  if (canPublish(caps, kind)) {
     if (status === "draft" || status === "pending" || status === "auto-draft" || creating) {
       buttons.push("publish");
     }
@@ -142,7 +179,7 @@ export function editorButtons(input: {
   if (!creating) {
     buttons.push("update");
   }
-  if (canDeletePost(caps, userId, author, status)) {
+  if (canDeletePost(caps, userId, author, status, kind)) {
     buttons.push("trash");
   }
   return buttons;
@@ -153,27 +190,32 @@ export function visibleBulkActions(
   selected: PostRef[],
   caps: Caps,
   userId: number,
+  kind: ContentKind = "posts",
 ): BulkAction[] {
   if (selected.length === 0) {
     return [];
   }
   if (tab === "trash") {
     const actions: BulkAction[] = [];
-    if (selected.every((post) => canEditPost(caps, userId, post.author, post.status))) {
+    if (selected.every((post) => canEditPost(caps, userId, post.author, post.status, kind))) {
       actions.push("restore");
     }
-    if (selected.every((post) => canDeletePost(caps, userId, post.author, post.status))) {
+    if (selected.every((post) => canDeletePost(caps, userId, post.author, post.status, kind))) {
       actions.push("delete");
     }
     return actions;
   }
-  if (selected.every((post) => canDeletePost(caps, userId, post.author, post.status))) {
+  if (selected.every((post) => canDeletePost(caps, userId, post.author, post.status, kind))) {
     return ["trash"];
   }
   return [];
 }
 
-export function statusChoices(caps: Caps, current: string): { value: string; label: string }[] {
+export function statusChoices(
+  caps: Caps,
+  current: string,
+  kind: ContentKind = "posts",
+): { value: string; label: string }[] {
   if (current === "trash") {
     return [{ value: "trash", label: "Trash" }];
   }
@@ -181,10 +223,10 @@ export function statusChoices(caps: Caps, current: string): { value: string; lab
     { value: "draft", label: "Draft" },
     { value: "pending", label: "Pending review" },
   ];
-  if (canPublish(caps) || current === "private") {
+  if (canPublish(caps, kind) || current === "private") {
     choices.push({ value: "private", label: "Private" });
   }
-  if (canPublish(caps) || current === "publish") {
+  if (canPublish(caps, kind) || current === "publish") {
     choices.push({ value: "publish", label: "Published" });
   }
   if (current === "future") {
@@ -270,6 +312,124 @@ export function categoryTree(terms: TermRef[]): { id: number; name: string; dept
   return out;
 }
 
+/**
+ * Parents before children. Siblings sort by menu order, then title, then id.
+ * A parent that is missing, or the page itself, is a root. A cycle that never
+ * reaches a root is opened at the earliest sibling and walked from there.
+ */
+export function pageTree(pages: PageNode[]): PageRow[] {
+  const known = new Set(pages.map((page) => page.id));
+  const byParent = new Map<number, PageNode[]>();
+  for (const page of pages) {
+    const parent =
+      page.parent > 0 && page.parent !== page.id && known.has(page.parent) ? page.parent : 0;
+    const list = byParent.get(parent) ?? [];
+    list.push(page);
+    byParent.set(parent, list);
+  }
+  for (const list of byParent.values()) {
+    sortPages(list);
+  }
+  const out: PageRow[] = [];
+  const seen = new Set<number>();
+  const walk = (parent: number, depth: number) => {
+    for (const page of byParent.get(parent) ?? []) {
+      if (seen.has(page.id)) {
+        continue;
+      }
+      seen.add(page.id);
+      out.push({ ...page, depth });
+      walk(page.id, depth + 1);
+    }
+  };
+  walk(0, 0);
+  const stranded = pages.filter((page) => !seen.has(page.id));
+  sortPages(stranded);
+  for (const page of stranded) {
+    if (seen.has(page.id)) {
+      continue;
+    }
+    seen.add(page.id);
+    out.push({ ...page, depth: 0 });
+    walk(page.id, 1);
+  }
+  return out;
+}
+
+/** Pages offered as a parent. The page itself and its descendants are omitted. */
+export function parentChoices(pages: PageNode[], pageId: number | null): PageRow[] {
+  if (pageId === null || pageId <= 0) {
+    return pageTree(pages);
+  }
+  return pageTree(pages).filter((page) => !parentCreatesCycle(pages, pageId, page.id));
+}
+
+/**
+ * True when `parentId` is this page or a page under it.
+ * A cycle that does not include this page is not a reason to reject another parent.
+ */
+export function parentCreatesCycle(pages: PageNode[], pageId: number, parentId: number): boolean {
+  if (parentId <= 0 || pageId <= 0) {
+    return false;
+  }
+  if (parentId === pageId) {
+    return true;
+  }
+  const parentOf = new Map(pages.map((page) => [page.id, page.parent]));
+  const seen = new Set<number>();
+  let cursor = parentId;
+  while (cursor > 0) {
+    if (cursor === pageId) {
+      return true;
+    }
+    if (seen.has(cursor)) {
+      return false;
+    }
+    seen.add(cursor);
+    cursor = parentOf.get(cursor) ?? 0;
+  }
+  return false;
+}
+
+/** List query for the pages screen. Same tabs as posts, ordered for the hierarchy. */
+export function pageListQuery(input: {
+  status: string;
+  search: string;
+  page: number;
+  perPage: number;
+}): ListRequest {
+  const filter: Record<string, unknown> = {
+    status: input.status || "any",
+    context: "view",
+  };
+  const search = input.search.trim();
+  if (search) {
+    filter.search = search;
+  }
+  return {
+    pagination: { page: input.page, perPage: input.perPage },
+    sort: { field: "menu_order", order: "ASC" },
+    filter,
+  };
+}
+
+/** First visit of the pages screen: every non-trashed status, menu order first. */
+export const defaultPageListFilter = pageListQuery({
+  status: "any",
+  search: "",
+  page: 1,
+  perPage: 100,
+}).filter;
+
+export const PAGE_LIST_PER_PAGE = 100;
+
+function sortPages(list: PageNode[]): void {
+  list.sort(
+    (left, right) =>
+      left.menuOrder - right.menuOrder || left.title.localeCompare(right.title) || left.id - right.id,
+  );
+}
+
 export function emptyForm(nowMs: number, offsetSeconds: number): EditorSnapshot {
   return {
     title: "",
@@ -286,6 +446,8 @@ export function emptyForm(nowMs: number, offsetSeconds: number): EditorSnapshot 
     tags: [],
     featuredMedia: 0,
     password: "",
+    parent: 0,
+    menuOrder: 0,
     creating: true,
   };
 }
@@ -312,6 +474,8 @@ export function formFromRecord(record: unknown, nowMs: number, offsetSeconds: nu
     tags: idList(row.tags),
     featuredMedia: typeof row.featured_media === "number" ? row.featured_media : 0,
     password: typeof row.password === "string" ? row.password : "",
+    parent: positiveId(row.parent),
+    menuOrder: wholeNumber(row.menu_order),
     creating: false,
   };
 }
@@ -329,17 +493,17 @@ export function editorSavePayload(
   caps: Caps,
   nowMs: number,
   offsetSeconds: number,
+  kind: ContentKind = "posts",
 ): Record<string, unknown> {
   if (action === "restore") {
     return { status: "draft" };
   }
-  const status = resolveStatus(action, form, caps, nowMs, offsetSeconds);
+  const status = resolveStatus(action, form, caps, nowMs, offsetSeconds, kind);
   const body: Record<string, unknown> = {
     title: form.title,
     content: form.contentDirty ? form.content : form.originalContent,
     excerpt: form.excerpt,
     status,
-    tags: form.tags,
     featured_media: form.featuredMedia > 0 ? form.featuredMedia : 0,
   };
   // An empty slug on create lets the server keep a draft nameless and name a
@@ -347,17 +511,23 @@ export function editorSavePayload(
   if (!(form.creating && form.slug.trim() === "")) {
     body.slug = form.slug;
   }
-  if (!(form.creating && form.categories.length === 0)) {
-    body.categories = form.categories;
+  if (kind === "pages") {
+    body.parent = form.parent > 0 ? form.parent : 0;
+    body.menu_order = wholeNumber(form.menuOrder);
+  } else {
+    body.tags = form.tags;
+    if (!(form.creating && form.categories.length === 0)) {
+      body.categories = form.categories;
+    }
+    if (canStick(caps, kind) && form.password === "") {
+      body.sticky = status === "private" ? false : form.sticky;
+    }
   }
   if (form.dateDirty) {
     const date = restDate(form.date);
     if (date) {
       body.date = date;
     }
-  }
-  if (canStick(caps) && form.password === "") {
-    body.sticky = status === "private" ? false : form.sticky;
   }
   return body;
 }
@@ -399,6 +569,12 @@ export function writeMatchesReadBack(payload: Record<string, unknown>, record: u
     return false;
   }
   if (Array.isArray(payload.tags) && !sameIds(payload.tags, row.tags)) {
+    return false;
+  }
+  if (typeof payload.parent === "number" && row.parent !== payload.parent) {
+    return false;
+  }
+  if (typeof payload.menu_order === "number" && row.menu_order !== payload.menu_order) {
     return false;
   }
   return true;
@@ -496,6 +672,7 @@ function resolveStatus(
   caps: Caps,
   nowMs: number,
   offsetSeconds: number,
+  kind: ContentKind,
 ): string {
   if (action === "draft") {
     return "draft";
@@ -511,7 +688,7 @@ function resolveStatus(
         ? form.status
         : "publish"
       : form.status;
-  if (!canPublish(caps) && (status === "publish" || status === "private" || status === "future")) {
+  if (!canPublish(caps, kind) && (status === "publish" || status === "private" || status === "future")) {
     status = action === "publish" ? "pending" : form.status === "private" ? "draft" : form.status;
     if (status === "publish" || status === "private" || status === "future") {
       status = "draft";
@@ -548,36 +725,94 @@ function allows(caps: Caps, required: string[]): boolean {
   return required.every((cap) => can(caps, cap));
 }
 
-function editCaps(userId: number, author: number, status: string): string[] {
-  if (author !== 0 && userId === author) {
-    if (status === "publish" || status === "future") {
-      return ["edit_published_posts"];
-    }
-    return ["edit_posts"];
+type PrimitiveCaps = {
+  edit: string;
+  editOthers: string;
+  editPublished: string;
+  editPrivate: string;
+  delete: string;
+  deleteOthers: string;
+  deletePublished: string;
+  deletePrivate: string;
+  publish: string;
+};
+
+function typeCaps(kind: ContentKind): PrimitiveCaps {
+  if (kind === "pages") {
+    return {
+      edit: "edit_pages",
+      editOthers: "edit_others_pages",
+      editPublished: "edit_published_pages",
+      editPrivate: "edit_private_pages",
+      delete: "delete_pages",
+      deleteOthers: "delete_others_pages",
+      deletePublished: "delete_published_pages",
+      deletePrivate: "delete_private_pages",
+      publish: "publish_pages",
+    };
   }
-  if (status === "publish" || status === "future") {
-    return ["edit_others_posts", "edit_published_posts"];
-  }
-  if (status === "private") {
-    return ["edit_others_posts", "edit_private_posts"];
-  }
-  return ["edit_others_posts"];
+  return {
+    edit: "edit_posts",
+    editOthers: "edit_others_posts",
+    editPublished: "edit_published_posts",
+    editPrivate: "edit_private_posts",
+    delete: "delete_posts",
+    deleteOthers: "delete_others_posts",
+    deletePublished: "delete_published_posts",
+    deletePrivate: "delete_private_posts",
+    publish: "publish_posts",
+  };
 }
 
-function deleteCaps(userId: number, author: number, status: string): string[] {
+function editCaps(kind: ContentKind, userId: number, author: number, status: string): string[] {
+  const names = typeCaps(kind);
   if (author !== 0 && userId === author) {
     if (status === "publish" || status === "future") {
-      return ["delete_published_posts"];
+      return [names.editPublished];
     }
-    return ["delete_posts"];
+    return [names.edit];
   }
   if (status === "publish" || status === "future") {
-    return ["delete_others_posts", "delete_published_posts"];
+    return [names.editOthers, names.editPublished];
   }
   if (status === "private") {
-    return ["delete_others_posts", "delete_private_posts"];
+    return [names.editOthers, names.editPrivate];
   }
-  return ["delete_others_posts"];
+  return [names.editOthers];
+}
+
+function deleteCaps(kind: ContentKind, userId: number, author: number, status: string): string[] {
+  const names = typeCaps(kind);
+  if (author !== 0 && userId === author) {
+    if (status === "publish" || status === "future") {
+      return [names.deletePublished];
+    }
+    return [names.delete];
+  }
+  if (status === "publish" || status === "future") {
+    return [names.deleteOthers, names.deletePublished];
+  }
+  if (status === "private") {
+    return [names.deleteOthers, names.deletePrivate];
+  }
+  return [names.deleteOthers];
+}
+
+function positiveId(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return Math.trunc(value);
+  }
+  return 0;
+}
+
+function wholeNumber(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.trunc(value);
+  }
+  if (typeof value === "string" && /^-?\d+$/.test(value)) {
+    return Number(value);
+  }
+  return 0;
 }
 
 function idList(value: unknown): number[] {

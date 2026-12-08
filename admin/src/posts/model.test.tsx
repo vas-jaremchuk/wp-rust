@@ -10,14 +10,27 @@ import {
   emptyForm,
   formFromRecord,
   offsetSecondsAt,
+  pageListQuery,
+  pageTree,
+  parentCreatesCycle,
   postListQuery,
   publishLabel,
   visibleBulkActions,
   writeMatchesReadBack,
   type Caps,
   type EditorSnapshot,
+  type PageNode,
 } from "./model";
-import { CategoryTree, HtmlEditor, PostEditorActions, PostFilterBar, PostStatusTabs } from "./widgets";
+import {
+  CategoryTree,
+  HtmlEditor,
+  PageOutline,
+  PageParentSelect,
+  PageTitleText,
+  PostEditorActions,
+  PostFilterBar,
+  PostStatusTabs,
+} from "./widgets";
 
 const author: Caps = {
   read: true,
@@ -288,6 +301,163 @@ describe("editor save payloads", () => {
     expect(tree).toContain("News");
     expect(tree).toContain("Guides");
     expect(tree).toContain('checked=""');
+  });
+});
+
+describe("page hierarchy and parent selection", () => {
+  const pages: PageNode[] = [
+    { id: 2, title: "About", parent: 0, menuOrder: 1 },
+    { id: 3, title: "Team", parent: 2, menuOrder: 0 },
+    { id: 5, title: "Alpha", parent: 0, menuOrder: 0 },
+    { id: 1, title: "Home", parent: 0, menuOrder: 0 },
+    { id: 4, title: "Contact", parent: 1, menuOrder: 5 },
+    { id: 6, title: "Orphan", parent: 99, menuOrder: 3 },
+  ];
+
+  it("nests children under parents and orders siblings by menu order then title", () => {
+    expect(pageTree(pages)).toEqual([
+      { id: 5, title: "Alpha", parent: 0, menuOrder: 0, depth: 0 },
+      { id: 1, title: "Home", parent: 0, menuOrder: 0, depth: 0 },
+      { id: 4, title: "Contact", parent: 1, menuOrder: 5, depth: 1 },
+      { id: 2, title: "About", parent: 0, menuOrder: 1, depth: 0 },
+      { id: 3, title: "Team", parent: 2, menuOrder: 0, depth: 1 },
+      { id: 6, title: "Orphan", parent: 99, menuOrder: 3, depth: 0 },
+    ]);
+    const outline = renderToStaticMarkup(<PageOutline pages={pages} />);
+    const contactAt = outline.indexOf("Contact");
+    const homeAt = outline.indexOf("Home");
+    const aboutAt = outline.indexOf("About");
+    expect(homeAt).toBeGreaterThan(-1);
+    expect(contactAt).toBeGreaterThan(homeAt);
+    expect(aboutAt).toBeGreaterThan(contactAt);
+    expect(outline).toContain('data-depth="1"');
+    expect(outline).toContain("padding-left:16px");
+    expect(parentCreatesCycle(pages, 1, 4)).toBe(true);
+    expect(parentCreatesCycle(pages, 1, 2)).toBe(false);
+    expect(parentCreatesCycle(pages, 1, 1)).toBe(true);
+    expect(parentCreatesCycle(pages, 1, 0)).toBe(false);
+    const title = renderToStaticMarkup(<PageTitleText depth={2} title="Office" />);
+    expect(title).toContain('data-depth="2"');
+    expect(title).toContain("padding-left:32px");
+    expect(title).toContain("Office");
+  });
+
+  it("keeps every page when a parent cycle never reaches the top", () => {
+    expect(
+      pageTree([
+        { id: 2, title: "B", parent: 1, menuOrder: 1 },
+        { id: 1, title: "A", parent: 2, menuOrder: 0 },
+      ]),
+    ).toEqual([
+      { id: 1, title: "A", parent: 2, menuOrder: 0, depth: 0 },
+      { id: 2, title: "B", parent: 1, menuOrder: 1, depth: 1 },
+    ]);
+  });
+
+  it("omits the page and its descendants from the parent dropdown", () => {
+    const markup = renderToStaticMarkup(
+      <PageParentSelect pages={pages} pageId={2} parentId={1} onChange={() => {}} />,
+    );
+    expect(markup).toContain("(no parent)");
+    expect(markup).toContain("Home");
+    expect(markup).toContain("\u00a0\u00a0\u00a0Contact");
+    expect(markup).toContain("Alpha");
+    expect(markup).not.toContain("About");
+    expect(markup).not.toContain("Team");
+    expect(markup).not.toContain("own ancestor");
+
+    const invalid = renderToStaticMarkup(
+      <PageParentSelect pages={pages} pageId={2} parentId={3} onChange={() => {}} />,
+    );
+    expect(invalid).toContain("A page cannot be its own ancestor.");
+    expect(invalid).not.toContain(">Team<");
+
+    const chain: PageNode[] = [
+      { id: 1, title: "Home", parent: 0, menuOrder: 0 },
+      { id: 4, title: "Contact", parent: 1, menuOrder: 0 },
+      { id: 7, title: "Office", parent: 4, menuOrder: 0 },
+    ];
+    expect(parentCreatesCycle(chain, 1, 7)).toBe(true);
+    const grandchild = renderToStaticMarkup(
+      <PageParentSelect pages={chain} pageId={1} parentId={7} onChange={() => {}} />,
+    );
+    expect(grandchild).toContain("A page cannot be its own ancestor.");
+    expect(grandchild).not.toContain("Contact");
+    expect(grandchild).not.toContain("Office");
+    expect(grandchild).toContain("(no parent)");
+
+    const missing = renderToStaticMarkup(
+      <PageParentSelect pages={pages} pageId={2} parentId={99} onChange={() => {}} />,
+    );
+    expect(missing).toContain('value="99"');
+    expect(missing).toContain("Page 99");
+    expect(missing).not.toContain("own ancestor");
+  });
+
+  it("disables save buttons without disabling trash", () => {
+    const markup = renderToStaticMarkup(
+      <PostEditorActions
+        buttons={["draft", "trash"]}
+        publishLabel="Publish"
+        pending={false}
+        disabledButtons={["draft", "publish", "update", "pending"]}
+        onAction={() => {}}
+      />,
+    );
+    const draftAt = markup.indexOf("Save draft");
+    const trashAt = markup.indexOf("Move to Trash");
+    const draftButton = markup.slice(markup.lastIndexOf("<button", draftAt), draftAt);
+    const trashButton = markup.slice(markup.lastIndexOf("<button", trashAt), trashAt);
+    expect(draftButton).toContain("disabled");
+    expect(trashButton).not.toContain("disabled");
+  });
+
+  it("sends parent and menu order and omits categories, tags, and sticky", async () => {
+    const pageAuthor: Caps = {
+      edit_pages: true,
+      edit_published_pages: true,
+      publish_pages: true,
+      delete_pages: true,
+      delete_published_pages: true,
+    };
+    expect(
+      editorButtons({ creating: true, status: "draft", caps: pageAuthor, userId: 2, author: 2, kind: "pages" }),
+    ).toEqual(["draft", "publish"]);
+    expect(
+      editorButtons({ creating: true, status: "draft", caps: author, userId: 2, author: 2, kind: "pages" }),
+    ).toEqual([]);
+    const payload = editorSavePayload(
+      "update",
+      savedForm({ parent: 1, menuOrder: 4, categories: [2], tags: [5], sticky: true }),
+      pageAuthor,
+      now,
+      0,
+      "pages",
+    );
+    expect(payload.parent).toBe(1);
+    expect(payload.menu_order).toBe(4);
+    expect(payload.categories).toBeUndefined();
+    expect(payload.tags).toBeUndefined();
+    expect(payload.sticky).toBeUndefined();
+    expect(writeMatchesReadBack(payload, { ...editDocument(8, payload), parent: 1, menu_order: 4 })).toBe(true);
+
+    const calls = stubFetch(async (url) => {
+      const parsed = new URL(url);
+      expect(parsed.pathname).toBe("/wp-json/wp/v2/pages");
+      expect(parsed.searchParams.get("status")).toBe("publish");
+      expect(parsed.searchParams.get("search")).toBe("about");
+      expect(parsed.searchParams.get("orderby")).toBe("menu_order");
+      expect(parsed.searchParams.get("order")).toBe("asc");
+      expect(parsed.searchParams.get("context")).toBe("view");
+      expect(parsed.searchParams.get("per_page")).toBe("100");
+      return jsonResponse([], 200, { "X-WP-Total": "0" });
+    });
+    const provider = createDataProvider("http://wp.test");
+    await provider.getList(
+      "pages",
+      pageListQuery({ status: "publish", search: " about ", page: 1, perPage: 100 }),
+    );
+    expect(calls).toHaveLength(1);
   });
 });
 
