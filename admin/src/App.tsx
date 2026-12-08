@@ -5,6 +5,8 @@ import { createAuthProvider } from "./authProvider";
 import { browserRouterProvider } from "./browserRouter";
 import { apiBase } from "./config";
 import { ContentCreate, ContentEdit, ContentList } from "./content";
+import { PostCreate, PostEdit } from "./posts/editor";
+import { PostList } from "./posts/list";
 import { contentLabel } from "./writeBody";
 import { createDataProvider } from "./dataProvider";
 import { Dashboard } from "./dashboard";
@@ -120,18 +122,6 @@ function AdminApp() {
       <Resource name="users" options={{ label: "Users" }} list={UserList} />
     </Admin>
   );
-}
-
-function PostList() {
-  return <ContentList kind="posts" />;
-}
-
-function PostEdit() {
-  return <ContentEdit kind="posts" />;
-}
-
-function PostCreate() {
-  return <ContentCreate kind="posts" />;
 }
 
 function PageList() {

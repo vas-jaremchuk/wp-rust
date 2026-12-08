@@ -136,7 +136,15 @@ export function errorFrom(
   return new WpHttpError(message || "Request failed", response.status, json);
 }
 
-export async function fetchSite(base: string): Promise<{ name: string }> {
+export type SiteIndex = {
+  name: string;
+  /** Hours east of UTC from `gmt_offset`. Unknown values are 0. */
+  gmtOffset: number;
+  /** `timezone_string`. Empty when the site uses a manual offset only. */
+  timezone: string;
+};
+
+export async function fetchSite(base: string): Promise<SiteIndex> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const authorization = authorizationHeader();
   if (authorization) {
@@ -148,11 +156,23 @@ export async function fetchSite(base: string): Promise<{ name: string }> {
   if (!response.ok) {
     throw errorFrom(response, json);
   }
-  const name =
-    json && typeof json === "object" && "name" in json && typeof json.name === "string"
-      ? json.name
-      : "";
-  return { name };
+  const record = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
+  const name = typeof record.name === "string" ? record.name : "";
+  const timezone = typeof record.timezone_string === "string" ? record.timezone_string : "";
+  return { name, gmtOffset: gmtOffsetHours(record.gmt_offset), timezone };
+}
+
+function gmtOffsetHours(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return 0;
 }
 
 export function parseJson(text: string): unknown {
