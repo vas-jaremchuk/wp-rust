@@ -72,6 +72,12 @@ impl RestError {
         self.status
     }
 
+    /// Adds a field next to `data.status`. WordPress does this for extra error context.
+    pub fn with_extra(mut self, key: impl Into<String>, value: Value) -> Self {
+        self.data.insert(key.into(), value);
+        self
+    }
+
     pub fn body(&self) -> Value {
         json!({
             "code": self.code,

@@ -53,7 +53,7 @@ pub async fn get_user(
         .await;
     }
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(&state.site.home, posts::no_route(), None);
+        return fail(&state.site.home(), posts::no_route(), None);
     }
     one(
         &state,
@@ -92,13 +92,13 @@ async fn dispatch(state: &AppState, rest: &str, query: &str, headers: &HeaderMap
         return collection(state, query, headers).await;
     }
     let Some(id) = rest.strip_prefix('/') else {
-        return fail(&state.site.home, posts::no_route(), None);
+        return fail(&state.site.home(), posts::no_route(), None);
     };
     if id == "me" {
         return me_from_headers(state, query, headers).await;
     }
     if id.is_empty() || id.contains('/') || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(&state.site.home, posts::no_route(), None);
+        return fail(&state.site.home(), posts::no_route(), None);
     }
     one(state, id, query, headers).await
 }
@@ -106,13 +106,13 @@ async fn dispatch(state: &AppState, rest: &str, query: &str, headers: &HeaderMap
 async fn me_from_headers(state: &AppState, query: &str, headers: &HeaderMap) -> Response {
     let principal = match posts::principal(state, headers).await {
         Ok(principal) => principal,
-        Err(err) => return fail(&state.site.home, err, None),
+        Err(err) => return fail(&state.site.home(), err, None),
     };
     render_me(state, principal, query).await
 }
 
 async fn render_me(state: &AppState, principal: crate::auth::Principal, query: &str) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let allow = me_allow(&principal);
     let parsed = match query::parse_item(query) {
         Ok(parsed) => parsed,
@@ -181,7 +181,7 @@ fn not_logged_in() -> RestError {
 }
 
 async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let principal = match posts::principal(state, headers).await {
         Ok(principal) => principal,
         Err(err) => return fail(&home, err, None),
@@ -290,7 +290,7 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
 }
 
 async fn one(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let principal = match posts::principal(state, headers).await {
         Ok(principal) => principal,
         Err(err) => return fail(&home, err, None),
@@ -545,7 +545,7 @@ pub(crate) async fn embed_user(
     Ok(document(
         &user,
         &options,
-        &state.site.home,
+        &state.site.home(),
         Context::Embed,
         None,
         methods,

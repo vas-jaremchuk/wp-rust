@@ -25,7 +25,7 @@ use sqlx::Connection;
 use std::time::{SystemTime, UNIX_EPOCH};
 use wp_core::password;
 use wp_core::term::sanitize_title;
-use wp_core::user::is_email;
+use wp_core::user::{is_email, sanitize_user};
 
 /// WordPress 6.8 `$wp_db_version`.
 pub const DB_VERSION: &str = "60421";
@@ -98,8 +98,12 @@ pub(crate) struct Prepared {
 /// Matches `is_blog_installed`: a missing table is not installed, and PHP
 /// `empty()` treats `""` and `"0"` as missing.
 pub async fn is_installed(db: &Db) -> Result<bool, Error> {
-    let mut conn = db.pool().acquire().await?;
-    installed_on(&mut conn, &db.table_name("options")).await
+    // Own the pool before the first await. Holding `&Db` across `acquire`
+    // makes this future fail axum's `Send` bound.
+    let pool = db.pool().clone();
+    let options_table = db.table_name("options");
+    let mut conn = pool.acquire().await?;
+    installed_on(&mut conn, &options_table).await
 }
 
 /// Create a WordPress 6.8 site in `db`.
@@ -421,29 +425,6 @@ fn normalise_url(raw: &str) -> Result<String, Error> {
         return Err(Error::Message("url is longer than 100 characters".into()));
     }
     Ok(url)
-}
-
-fn sanitize_user(raw: &str) -> String {
-    let mut filtered = String::new();
-    for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '_' | '.' | '-' | '@') {
-            filtered.push(ch);
-        }
-    }
-    let mut collapsed = String::new();
-    let mut pending_space = false;
-    for ch in filtered.trim().chars() {
-        if ch == ' ' {
-            pending_space = !collapsed.is_empty();
-        } else {
-            if pending_space {
-                collapsed.push(' ');
-            }
-            pending_space = false;
-            collapsed.push(ch);
-        }
-    }
-    collapsed
 }
 
 fn esc_html(value: &str) -> String {

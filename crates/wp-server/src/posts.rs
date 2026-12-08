@@ -56,7 +56,7 @@ pub async fn get_post(
     // Query and headers are copied out before the await. `&Request` is not
     // `Send` (`Body` is not `Sync`), so an async helper cannot borrow it.
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(&state.site.home, no_route(), None);
+        return fail(&state.site.home(), no_route(), None);
     }
     let query = request.uri().query().unwrap_or("");
     item(&state, &id, query, request.headers(), PostKind::Post).await
@@ -68,7 +68,7 @@ pub async fn get_page(
     request: Request,
 ) -> Response {
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(&state.site.home, no_route(), None);
+        return fail(&state.site.home(), no_route(), None);
     }
     let query = request.uri().query().unwrap_or("");
     item(&state, &id, query, request.headers(), PostKind::Page).await
@@ -108,16 +108,16 @@ async fn dispatch(state: &AppState, path: &str, query: &str, headers: &HeaderMap
         return response;
     }
     let Some((kind, rest)) = post_route(path) else {
-        return fail(&state.site.home, no_route(), None);
+        return fail(&state.site.home(), no_route(), None);
     };
     if rest.is_empty() {
         return collection(state, query, headers, kind).await;
     }
     let Some(id) = rest.strip_prefix('/') else {
-        return fail(&state.site.home, no_route(), None);
+        return fail(&state.site.home(), no_route(), None);
     };
     if id.is_empty() || id.contains('/') || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(&state.site.home, no_route(), None);
+        return fail(&state.site.home(), no_route(), None);
     }
     item(state, id, query, headers, kind).await
 }
@@ -137,7 +137,7 @@ async fn collection(
     headers: &HeaderMap,
     kind: PostKind,
 ) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let principal = match principal(state, headers).await {
         Ok(principal) => principal,
         Err(err) => return fail(&home, err, None),
@@ -383,7 +383,7 @@ async fn item(
     headers: &HeaderMap,
     kind: PostKind,
 ) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let parsed = match query::parse_item(query) {
         Ok(parsed) => parsed,
         Err(err) => return fail(&home, err, None),
@@ -1211,8 +1211,9 @@ async fn embed_up(
         .unwrap_or_default();
     let front = load_front_page(db, kind).await.map_err(database_error)?;
     let parents = load_parents(db, kind).await.map_err(database_error)?;
+    let site = state.site.get();
     let view = View {
-        home: &state.site.home,
+        home: &site.home,
         structure: &structure,
         user_id: principal.id,
         caps: &principal.caps,
@@ -1224,7 +1225,7 @@ async fn embed_up(
         parents: &parents,
         show_on_front: &front.show_on_front,
         page_on_front: front.page_on_front,
-        offset_seconds: state.site.utc_offset_seconds(),
+        offset_seconds: site.utc_offset_seconds(),
         slugs: &[],
     };
     Ok(document(
@@ -1311,8 +1312,9 @@ pub(crate) async fn edit_document(
     let parents = load_parents(db, kind).await.map_err(database_error)?;
     let slugs = db.slug_names().await.map_err(database_error)?;
     let allow = item_methods(kind, principal.id, &principal.caps, &post);
+    let site = state.site.get();
     let view = View {
-        home: &state.site.home,
+        home: &site.home,
         structure: &structure,
         user_id: principal.id,
         caps: &principal.caps,
@@ -1324,7 +1326,7 @@ pub(crate) async fn edit_document(
         parents: &parents,
         show_on_front: &front.show_on_front,
         page_on_front: front.page_on_front,
-        offset_seconds: state.site.utc_offset_seconds(),
+        offset_seconds: site.utc_offset_seconds(),
         slugs: &slugs,
     };
     let body = document(

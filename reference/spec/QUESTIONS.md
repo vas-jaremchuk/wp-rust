@@ -103,3 +103,19 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-08, issue 23.** `wp_install_maybe_enable_pretty_permalinks()` keeps `/%year%/%monthnum%/%day%/%postname%/` only after an HTTP probe of the new site returns `X-Pingback`. There is no front end during install, so a real `wp_install()` would fall back to an empty `permalink_structure`. The issue asks for the date-based structure, and that is what is stored. `rewrite_rules` is left empty so PHP regenerates it on the next request. Confirm both.
 
 - **2026-12-08, issue 23.** MariaDB commits `CREATE TABLE` immediately, so the schema and the inserted rows cannot share one rollback. The inserts run in one transaction. If they fail, the tables created by that call are dropped. A prefix that already has core tables but no `siteurl` is refused instead of being overwritten. Confirm that failure behaviour.
+
+- **2026-12-08, issue 24.** `wp-server install` writes sample content only when `--sample-content` is present. `POST /wp-json/wp-rust/v1/setup` does the same when `sample_content` is omitted or false. WordPress `wp_install_defaults` always writes that content. Confirm the flag stays opt-in.
+
+- **2026-12-08, issue 24.** The CLI has no `--public` flag. The site is public (`blog_public` 1). The HTTP field `public` defaults to true when it is omitted. Confirm that.
+
+- **2026-12-08, issue 24.** The setup API and CLI reject a username when strict `sanitize_user` changes it (`validate_username`), including a name that only needed characters stripped. `wp_db::install` still strips and continues, which is what `wp-install` does. Confirm the setup entry points stay strict.
+
+- **2026-12-08, issue 24.** Validation errors use `wp_rust_invalid_email`, `wp_rust_invalid_username`, `wp_rust_invalid_password`, and `wp_rust_invalid_url` (400). A body that is not a JSON object is 400 `rest_invalid_json`. The messages do not echo the submitted password, token, or rejected value. Confirm these codes.
+
+- **2026-12-08, issue 24.** `GET /wp-json` `namespaces` stays the WordPress 6.8 list so the fixture comparison still matches. `wp-rust/v1` is routed, and it is not added to that list. Confirm it stays off the index until a later issue owns the namespace list.
+
+- **2026-12-08, issue 24.** The setup token is written once, at startup, in `Setup token: ...`, so the operator can copy it. It is not included in error bodies or later log lines. Confirm that single line is the intended exception to keeping the token out of logs.
+
+- **2026-12-08, issue 24.** Omitting `--admin-password` reads one line from stdin and the terminal echoes it. A hidden prompt would need another crate. Confirm echo is acceptable until then.
+
+- **2026-12-08, issue 24.** Paths this server does not define stay 404 while the database is not installed. Defined routes other than `/healthz` and `/wp-json/wp-rust/v1/setup` return 503 `wp_rust_not_installed`. Confirm unknown paths should not become 503.

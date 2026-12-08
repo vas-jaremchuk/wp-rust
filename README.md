@@ -24,10 +24,44 @@ cargo test --workspace --locked
 
 ## Install an empty database
 
-`wp-db` can create a WordPress 6.8 schema and the first administrator on a
-database PHP has not installed. Connection settings are the usual
+`wp-server install` creates a WordPress 6.8 schema and the first administrator
+on a database PHP has not installed. Connection settings are the usual
 `wp-config.php` names (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`,
-`DB_CHARSET`, `WP_TABLE_PREFIX`).
+`DB_CHARSET`, `WP_TABLE_PREFIX`). The command prints the admin login URL.
+Omit `--admin-password` to type the password on stdin (the terminal echoes
+that line). `--sample-content` also writes the Hello world post, the sample
+page, the first comment, and the draft privacy policy. Without that flag the
+install still creates the Uncategorized category and the administrator.
+
+```bash
+DB_NAME=wordpress DB_USER=wp DB_PASSWORD=wp DB_HOST=127.0.0.1:3306 \
+  cargo run -p wp-server --locked -- install \
+  --url http://localhost \
+  --title 'wp-rust' \
+  --admin-user admin \
+  --admin-email admin@example.com \
+  --admin-password password \
+  --sample-content
+```
+
+That prints `http://localhost/wp-login.php`. A second run prints
+`already installed` and does not change the database.
+
+The same install is available over HTTP while the database has no site.
+`GET /wp-json/wp-rust/v1/setup` returns `{"installed":false,"needs_token":true}`.
+`POST /wp-json/wp-rust/v1/setup` with `title`, `url`, `admin_user`,
+`admin_email`, `admin_password`, `public`, `sample_content`, and `token`
+returns 201 and the login URL. When `wp-server` starts against a database that
+is not installed, it generates a setup token (or uses `WP_SETUP_TOKEN`) and
+logs it once as `Setup token:`. The POST must send that token. Other routes
+answer 503 `wp_rust_not_installed` and point at `/wp-admin/setup` until the
+install finishes. `/healthz` stays available. A second POST is 409
+`wp_rust_already_installed`. A missing or wrong token is 403
+`wp_rust_invalid_setup_token`. The password and the token are not written into
+error bodies.
+
+`wp-db`'s `wp-install` binary does the same database work with `--public` and
+`--sample-content 1|0` (sample content defaults to on):
 
 ```bash
 DB_NAME=wordpress DB_USER=wp DB_PASSWORD=wp DB_HOST=127.0.0.1:3306 \
@@ -39,9 +73,9 @@ DB_NAME=wordpress DB_USER=wp DB_PASSWORD=wp DB_HOST=127.0.0.1:3306 \
   --admin-email admin@example.com
 ```
 
-`--public 0` turns the site private. `--sample-content 0` skips the Hello
-world post, sample page, first comment, and draft privacy policy. The
-Uncategorized category is always created. A second run prints
+For `wp-install`, `--public 0` turns the site private and `--sample-content 0`
+skips the Hello world post, sample page, first comment, and draft privacy
+policy. The Uncategorized category is always created. A second run prints
 `already installed` and does not change the database.
 
 `scripts/fixtures/verify-install.sh` checks that result with PHP. It starts
