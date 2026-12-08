@@ -77,6 +77,12 @@ fn apply(headers: &mut HeaderMap, origin: &str, preflight: bool) {
         header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
         HeaderValue::from_static("true"),
     );
+    // The admin reads collection totals from JavaScript. Browsers hide these
+    // unless the response lists them.
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("X-WP-Total, X-WP-TotalPages, Link, Allow"),
+    );
     if headers.get(header::VARY).is_none() {
         headers.insert(header::VARY, HeaderValue::from_static("Origin"));
     }

@@ -1,5 +1,6 @@
 //! HTTP layer. Routes follow WordPress URLs so existing clients keep working.
 
+mod admin;
 mod auth;
 mod comments;
 mod cors;
@@ -26,6 +27,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use wp_core::{RawSiteOptions, SiteInfo};
 
@@ -38,7 +40,7 @@ const NAMESPACES: &[&str] = &[
     "wp-block-editor/v1",
 ];
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct AppState {
     pub site: SiteHandle,
     /// `None` when the process was started with `WP_NO_DB=1`.
@@ -47,6 +49,21 @@ pub struct AppState {
     /// `WP_ADMIN_ORIGIN`, when it is an http(s) origin the browser admin may use.
     pub admin_origin: Option<String>,
     pub login_attempts: login::AttemptLog,
+    /// Built admin files (`WP_ADMIN_DIR`, default `admin/dist`).
+    pub admin_dir: PathBuf,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            site: SiteHandle::default(),
+            db: None,
+            setup: setup::Setup::default(),
+            admin_origin: None,
+            login_attempts: login::AttemptLog::default(),
+            admin_dir: parse_admin_dir(None),
+        }
+    }
 }
 
 /// Site options that can be replaced after install without restarting.
@@ -184,6 +201,7 @@ pub fn app(state: AppState) -> Router {
             get(setup::status).post(setup::create),
         )
         .merge(gated)
+        .merge(admin::router())
         .layer(middleware::from_fn_with_state(state.clone(), cors::attach))
         .layer(middleware::from_fn(attach_client_ip))
         .with_state(state)
@@ -219,10 +237,12 @@ pub fn skip_database(flag: Option<&str>) -> bool {
 /// `WP_TABLE_PREFIX` are required.
 pub async fn state_from_env() -> Result<AppState, wp_db::Error> {
     let admin_origin = admin_origin_from_env();
+    let admin_dir = admin_dir_from_env();
     if skip_database(std::env::var("WP_NO_DB").ok().as_deref()) {
         tracing::info!("WP_NO_DB=1; serving without a database");
         return Ok(AppState {
             admin_origin,
+            admin_dir,
             ..AppState::default()
         });
     }
@@ -236,6 +256,7 @@ pub async fn state_from_env() -> Result<AppState, wp_db::Error> {
             db: Some(db),
             setup: setup::Setup::installed(),
             admin_origin: admin_origin.clone(),
+            admin_dir: admin_dir.clone(),
             ..AppState::default()
         });
     }
@@ -249,12 +270,25 @@ pub async fn state_from_env() -> Result<AppState, wp_db::Error> {
         db: Some(db),
         setup: setup::Setup::required(token),
         admin_origin,
+        admin_dir,
         ..AppState::default()
     })
 }
 
 fn admin_origin_from_env() -> Option<String> {
     cors::parse_admin_origin(std::env::var("WP_ADMIN_ORIGIN").ok().as_deref())
+}
+
+fn admin_dir_from_env() -> PathBuf {
+    parse_admin_dir(std::env::var("WP_ADMIN_DIR").ok().as_deref())
+}
+
+/// `WP_ADMIN_DIR` when it is non-empty after trimming. Otherwise `admin/dist`.
+fn parse_admin_dir(raw: Option<&str>) -> PathBuf {
+    match raw.map(str::trim) {
+        Some(value) if !value.is_empty() => PathBuf::from(value),
+        _ => PathBuf::from("admin/dist"),
+    }
 }
 
 /// Site fields `GET /wp-json` reads from options.
@@ -306,5 +340,16 @@ mod tests {
         assert!(!skip_database(Some("true")));
         assert!(!skip_database(Some("")));
         assert!(!skip_database(None));
+    }
+
+    #[test]
+    fn admin_dir_defaults_and_trims() {
+        assert_eq!(parse_admin_dir(None), PathBuf::from("admin/dist"));
+        assert_eq!(parse_admin_dir(Some("")), PathBuf::from("admin/dist"));
+        assert_eq!(parse_admin_dir(Some("  ")), PathBuf::from("admin/dist"));
+        assert_eq!(
+            parse_admin_dir(Some(" /var/lib/wp-admin ")),
+            PathBuf::from("/var/lib/wp-admin")
+        );
     }
 }

@@ -1,0 +1,178 @@
+body {
+  margin: 0;
+  background: #f0f0f1;
+  color: #1d2327;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell,
+    "Helvetica Neue", sans-serif;
+}
+
+.wp-shell .MuiAppBar-root,
+.wp-shell .MuiDrawer-paper {
+  background-color: #1d2327;
+  color: #f0f0f1;
+}
+
+.wp-shell .MuiDrawer-paper {
+  border-right: 0;
+}
+
+.wp-shell .MuiDrawer-paper a,
+.wp-shell .MuiDrawer-paper .MuiMenuItem-root,
+.wp-shell .RaMenuItemLink-root {
+  color: #f0f0f1;
+}
+
+.wp-shell .RaMenuItemLink-active,
+.wp-shell .MuiDrawer-paper .Mui-selected {
+  background-color: #2271b1;
+  color: #fff;
+  box-shadow: inset 4px 0 0 #72aee6;
+}
+
+.wp-shell .MuiButton-containedPrimary {
+  background-color: #2271b1;
+}
+
+.wp-shell .MuiButton-containedPrimary:hover {
+  background-color: #135e96;
+}
+
+.dashboard {
+  padding: 8px 4px 24px;
+}
+
+.dashboard h1 {
+  margin: 0 0 16px;
+  font-size: 23px;
+  font-weight: 400;
+}
+
+.glance {
+  background: #fff;
+  border: 1px solid #c3c4c7;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
+  max-width: 420px;
+}
+
+.glance h2 {
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid #c3c4c7;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.glance ul {
+  list-style: none;
+  margin: 0;
+  padding: 12px;
+}
+
+.glance li + li {
+  margin-top: 8px;
+}
+
+.glance a {
+  color: #2271b1;
+  text-decoration: none;
+}
+
+.glance a:hover {
+  color: #135e96;
+}
+
+.profile dl {
+  display: grid;
+  grid-template-columns: 8rem 1fr;
+  gap: 8px 12px;
+  margin: 16px 0 0;
+}
+
+.profile dt {
+  font-weight: 600;
+}
+
+.profile dd {
+  margin: 0;
+}
+
+.wp-login {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 8vh;
+  background: #f0f0f1;
+}
+
+.wp-login h1 {
+  margin: 0 0 16px;
+  font-size: 20px;
+  font-weight: 400;
+}
+
+.login-form {
+  width: 320px;
+  padding: 26px 24px 24px;
+  background: #fff;
+  border: 1px solid #c3c4c7;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.login-form label {
+  display: block;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
+.login-form input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid #8c8f94;
+  border-radius: 4px;
+  font: inherit;
+  box-sizing: border-box;
+}
+
+.login-form input:focus {
+  border-color: #2271b1;
+  box-shadow: 0 0 0 1px #2271b1;
+  outline: none;
+}
+
+.login-form button {
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 2px;
+  background: #2271b1;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.login-form button:hover {
+  background: #135e96;
+}
+
+.login-form button:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.login-error {
+  margin: 0 0 16px;
+  padding: 12px;
+  border-left: 4px solid #d63638;
+  background: #fcf0f1;
+  color: #1d2327;
+}
+
+.login-note {
+  margin: 16px 0 0;
+  color: #646970;
+  font-size: 13px;
+}
