@@ -156,24 +156,7 @@ pub async fn drop_tables(db: &Db) -> Result<(), Error> {
 /// `name` and `value` are bound parameters. A new row is stored with autoload
 /// `off`.
 pub async fn set_option(db: &Db, name: &str, value: &str) -> Result<(), Error> {
-    let table = db.table_name("options");
-    let update = format!("UPDATE `{table}` SET option_value = ? WHERE option_name = ?");
-    let result = sqlx::query(&update)
-        .bind(value)
-        .bind(name)
-        .execute(db.pool())
-        .await?;
-    if result.rows_affected() > 0 {
-        return Ok(());
-    }
-    let insert =
-        format!("INSERT INTO `{table}` (option_name, option_value, autoload) VALUES (?, ?, 'off')");
-    sqlx::query(&insert)
-        .bind(name)
-        .bind(value)
-        .execute(db.pool())
-        .await?;
-    Ok(())
+    db.set_option(name, value).await
 }
 
 async fn fixture_state(url: &str) -> Result<&FixtureState, Error> {

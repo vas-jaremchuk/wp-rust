@@ -34,6 +34,87 @@ pub fn matching_uuid(raw: &str, password: &str) -> Option<String> {
     None
 }
 
+/// Append one application password and return the serialized meta.
+///
+/// Field order matches `WP_Application_Passwords::create_new_application_password`:
+/// `uuid`, `app_id` (empty string), `name`, `password` (`wp_fast_hash`),
+/// `created`, `last_used` null, `last_ip` null. The new row's key is one past
+/// the highest integer key, which is what PHP's `$passwords[] =` does.
+/// A value that is not a PHP array is treated as an empty list, the way
+/// `get_user_application_passwords` does.
+#[must_use]
+pub fn append_password(
+    raw: &str,
+    name: &str,
+    plain_password: &str,
+    uuid: &str,
+    created: i64,
+) -> Option<String> {
+    let mut items = password_items(raw);
+    let next_key = items
+        .iter()
+        .filter_map(|(key, _)| match key {
+            PhpKey::Int(index) => Some(*index),
+            PhpKey::String(_) => None,
+        })
+        .max()
+        .map_or(0, |index| index.saturating_add(1));
+    let record = PhpValue::Array(vec![
+        (text_key("uuid"), text(uuid)),
+        (text_key("app_id"), text("")),
+        (text_key("name"), text(name)),
+        (
+            text_key("password"),
+            text(&password::fast_hash(plain_password)),
+        ),
+        (text_key("created"), PhpValue::Int(created)),
+        (text_key("last_used"), PhpValue::Null),
+        (text_key("last_ip"), PhpValue::Null),
+    ]);
+    items.push((PhpKey::Int(next_key), record));
+    String::from_utf8(serialize(&PhpValue::Array(items))).ok()
+}
+
+/// Serialized meta with the first row for `uuid` removed.
+///
+/// [`None`] when `uuid` is missing, so the caller can skip the write. Integer
+/// keys are not reindexed: PHP `unset` leaves the later keys in place. A later
+/// row with the same uuid stays, matching one pass of the WordPress loop.
+#[must_use]
+pub fn remove_password(raw: &str, uuid: &str) -> Option<String> {
+    if uuid.is_empty() {
+        return None;
+    }
+    let mut items = password_items(raw);
+    let index = items.iter().position(|(_, item)| {
+        let PhpValue::Array(fields) = item else {
+            return false;
+        };
+        field_str(fields, "uuid").as_deref() == Some(uuid)
+    })?;
+    items.remove(index);
+    String::from_utf8(serialize(&PhpValue::Array(items))).ok()
+}
+
+/// The stored list, or an empty list when WordPress would not treat it as an array.
+fn password_items(raw: &str) -> Vec<(PhpKey, PhpValue)> {
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    match maybe_unserialize(raw.as_bytes()) {
+        PhpValue::Array(items) => items,
+        _ => Vec::new(),
+    }
+}
+
+fn text_key(name: &str) -> PhpKey {
+    PhpKey::String(name.as_bytes().to_vec())
+}
+
+fn text(value: &str) -> PhpValue {
+    PhpValue::String(value.as_bytes().to_vec())
+}
+
 /// Serialized `_application_passwords` after a successful use.
 ///
 /// `None` when the uuid is missing or `last_used` is still inside the last
@@ -159,5 +240,65 @@ mod tests {
             panic!("record");
         };
         assert_eq!(field_str(fields, "last_ip").as_deref(), Some("127.0.0.1"));
+    }
+
+    #[test]
+    fn append_stores_a_wordpress_row_and_remove_keeps_later_keys() {
+        let plain = "abcdefghij0123456789ABCD";
+        let stored = append_password(
+            "not-an-array",
+            "wp-rust admin 2026-12-08",
+            plain,
+            "00000000-0000-4000-8000-000000000025",
+            1_700_000_000,
+        )
+        .expect("append");
+        assert!(stored.starts_with("a:1:{i:0;a:7:{s:4:\"uuid\";"));
+        assert!(stored.contains("s:6:\"app_id\";s:0:\"\";"));
+        assert!(stored.contains("s:24:\"wp-rust admin 2026-12-08\";"));
+        assert!(stored.contains("$generic$"));
+        assert!(stored.contains("s:9:\"last_used\";N;"));
+        assert!(stored.ends_with("s:7:\"last_ip\";N;}}"));
+        assert!(!stored.contains(plain));
+        assert_eq!(
+            matching_uuid(&stored, plain).as_deref(),
+            Some("00000000-0000-4000-8000-000000000025")
+        );
+
+        let again = append_password(
+            &stored,
+            "wp-rust admin 2026-12-08",
+            "secondpasswordvalue000000",
+            "00000000-0000-4000-8000-000000000026",
+            1_700_000_001,
+        )
+        .expect("second");
+        assert!(again.contains("i:1;"));
+        let removed =
+            remove_password(&again, "00000000-0000-4000-8000-000000000025").expect("remove");
+        assert!(removed.starts_with("a:1:{i:1;"));
+        assert!(!removed.contains("i:0;"));
+        assert!(matching_uuid(&removed, plain).is_none());
+        assert_eq!(
+            matching_uuid(&removed, "secondpasswordvalue000000").as_deref(),
+            Some("00000000-0000-4000-8000-000000000026")
+        );
+        assert!(remove_password(&removed, "00000000-0000-4000-8000-000000000025").is_none());
+    }
+
+    #[test]
+    fn remove_drops_only_the_first_row_with_that_uuid() {
+        let uuid = "00000000-0000-4000-8000-000000000025";
+        let first =
+            append_password("", "one", "abcdefghij0123456789ABCD", uuid, 10).expect("first");
+        let both =
+            append_password(&first, "two", "secondpasswordvalue000000", uuid, 11).expect("second");
+        let removed = remove_password(&both, uuid).expect("remove");
+        assert!(matching_uuid(&removed, "abcdefghij0123456789ABCD").is_none());
+        assert_eq!(
+            matching_uuid(&removed, "secondpasswordvalue000000").as_deref(),
+            Some(uuid)
+        );
+        assert!(remove_password(&removed, uuid).is_some());
     }
 }

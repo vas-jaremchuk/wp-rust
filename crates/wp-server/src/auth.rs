@@ -30,6 +30,8 @@ tokio::task_local! {
 pub struct Principal {
     pub id: i64,
     pub caps: Capabilities,
+    /// UUID of the application password that authenticated this request.
+    pub app_password: Option<String>,
 }
 
 impl Principal {
@@ -37,6 +39,7 @@ impl Principal {
         Self {
             id: 0,
             caps: Capabilities::anonymous(),
+            app_password: None,
         }
     }
 
@@ -65,6 +68,12 @@ pub async fn with_client_ip<T>(ip: Option<String>, fut: impl Future<Output = T>)
         Some(ip) => CLIENT_IP.scope(ip, fut).await,
         None => fut.await,
     }
+}
+
+/// Peer address for this task, when [`with_client_ip`] installed one.
+#[must_use]
+pub(crate) fn current_client_ip() -> Option<String> {
+    CLIENT_IP.try_with(|ip| ip.clone()).ok()
 }
 
 /// `ConnectInfo` inserted by `axum::serve`. Tests that call the router directly
@@ -124,6 +133,7 @@ async fn authenticate(db: &wp_db::Db, headers: &HeaderMap) -> Result<Principal, 
     Ok(Principal {
         id: user.id,
         caps: Capabilities::from_stored(user.capabilities.as_bytes(), roles.as_bytes()),
+        app_password: Some(uuid),
     })
 }
 
@@ -146,7 +156,7 @@ async fn application_passwords_in_use(db: &wp_db::Db) -> Result<bool, RestError>
 }
 
 /// `get_option` in boolean context, after `maybe_unserialize`.
-fn php_truthy(raw: Option<&str>) -> bool {
+pub(crate) fn php_truthy(raw: Option<&str>) -> bool {
     let Some(raw) = raw else {
         return false;
     };

@@ -26,6 +26,7 @@ async fn setup_api_installs_and_then_serves_without_a_restart() {
         site: wp_server::SiteHandle::default(),
         db: Some(db.clone()),
         setup: wp_server::Setup::required(TOKEN),
+        ..AppState::default()
     };
     let app = wp_server::app(state);
 

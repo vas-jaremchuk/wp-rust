@@ -2,8 +2,10 @@
 
 mod auth;
 mod comments;
+mod cors;
 mod error;
 pub mod install_cli;
+mod login;
 mod media;
 mod posts;
 mod query;
@@ -16,7 +18,13 @@ pub use setup::Setup;
 
 use axum::middleware::Next;
 use axum::response::IntoResponse;
-use axum::{Json, Router, extract::Request, extract::State, middleware, routing::get};
+use axum::{
+    Json, Router,
+    extract::Request,
+    extract::State,
+    middleware,
+    routing::{get, post},
+};
 use serde_json::{Value, json};
 use std::sync::{Arc, RwLock};
 use wp_core::{RawSiteOptions, SiteInfo};
@@ -36,6 +44,9 @@ pub struct AppState {
     /// `None` when the process was started with `WP_NO_DB=1`.
     pub db: Option<wp_db::Db>,
     pub setup: setup::Setup,
+    /// `WP_ADMIN_ORIGIN`, when it is an http(s) origin the browser admin may use.
+    pub admin_origin: Option<String>,
+    pub login_attempts: login::AttemptLog,
 }
 
 /// Site options that can be replaced after install without restarting.
@@ -151,6 +162,10 @@ pub fn app(state: AppState) -> Router {
         .route("/wp-json/wp/v2/comments/", get(comments::list_comments))
         .route("/wp-json/wp/v2/comments/{id}", get(comments::get_comment))
         .route("/wp-json/wp/v2/comments/{id}/", get(comments::get_comment))
+        .route("/wp-json/wp-rust/v1/login", post(login::login))
+        .route("/wp-json/wp-rust/v1/login/", post(login::login))
+        .route("/wp-json/wp-rust/v1/logout", post(login::logout))
+        .route("/wp-json/wp-rust/v1/logout/", post(login::logout))
         .route("/", get(posts::rest_route))
         .route("/index.php", get(posts::rest_route))
         .route_layer(middleware::from_fn_with_state(
@@ -169,6 +184,7 @@ pub fn app(state: AppState) -> Router {
             get(setup::status).post(setup::create),
         )
         .merge(gated)
+        .layer(middleware::from_fn_with_state(state.clone(), cors::attach))
         .layer(middleware::from_fn(attach_client_ip))
         .with_state(state)
 }
@@ -202,9 +218,13 @@ pub fn skip_database(flag: Option<&str>) -> bool {
 /// that only need `/healthz` can run without MariaDB. Otherwise `DB_*` and
 /// `WP_TABLE_PREFIX` are required.
 pub async fn state_from_env() -> Result<AppState, wp_db::Error> {
+    let admin_origin = admin_origin_from_env();
     if skip_database(std::env::var("WP_NO_DB").ok().as_deref()) {
         tracing::info!("WP_NO_DB=1; serving without a database");
-        return Ok(AppState::default());
+        return Ok(AppState {
+            admin_origin,
+            ..AppState::default()
+        });
     }
     let config = wp_db::Config::from_env()?;
     let db = wp_db::Db::connect(&config).await?;
@@ -215,6 +235,8 @@ pub async fn state_from_env() -> Result<AppState, wp_db::Error> {
             site: SiteHandle::new(site),
             db: Some(db),
             setup: setup::Setup::installed(),
+            admin_origin: admin_origin.clone(),
+            ..AppState::default()
         });
     }
     let token = setup::choose_token(std::env::var("WP_SETUP_TOKEN").ok())?;
@@ -226,7 +248,13 @@ pub async fn state_from_env() -> Result<AppState, wp_db::Error> {
         site: SiteHandle::default(),
         db: Some(db),
         setup: setup::Setup::required(token),
+        admin_origin,
+        ..AppState::default()
     })
+}
+
+fn admin_origin_from_env() -> Option<String> {
+    cors::parse_admin_origin(std::env::var("WP_ADMIN_ORIGIN").ok().as_deref())
 }
 
 /// Site fields `GET /wp-json` reads from options.

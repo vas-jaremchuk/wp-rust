@@ -25,7 +25,8 @@ pub use posts::{
 };
 pub use terms::{TermList, TermListQuery, TermOrder, TermParents, TermRow};
 pub use users::{
-    DbUser, PublicUser, UserList, UserListQuery, UserOrder, UserProfile, UserSearchColumn,
+    DbUser, PasswordUser, PublicUser, UserList, UserListQuery, UserOrder, UserProfile,
+    UserSearchColumn,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use write::captured_rows;
@@ -84,6 +85,27 @@ impl Db {
             .fetch_optional(&self.pool)
             .await?;
         Ok(value)
+    }
+
+    /// Inserts or updates `option_value`. An existing row keeps its autoload flag.
+    ///
+    /// A new row is stored with autoload `off`. The name is trimmed the same way
+    /// as [`Self::option`]. An empty name does not write.
+    pub async fn set_option(&self, name: &str, value: &str) -> Result<(), Error> {
+        let Some(name) = option_name_for_query(name) else {
+            return Err(Error::Message("option name is empty".into()));
+        };
+        let table = self.table_name("options");
+        let sql = format!(
+            "INSERT INTO {table} (option_name, option_value, autoload) VALUES (?, ?, 'off') \
+             ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)"
+        );
+        sqlx::query(&sql)
+            .bind(name)
+            .bind(value)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// `wp_load_alloptions`: autoloaded rows, or every row when none are marked
