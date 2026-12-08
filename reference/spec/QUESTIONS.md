@@ -97,3 +97,9 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-07, issue 11.** `_wp_trash_meta_comments_status` is built from comments ordered by `comment_ID`. WordPress does not set an order; InnoDB primary-key order matched the fixture (one comment). Confirm that order is acceptable.
 
 - **2026-12-07, issue 11.** A parent cycle that does not include the post being saved is left in place. WordPress `wp_check_post_hierarchy_for_loops` also sets those other posts' parents to 0. The saved post's own parent is still cleared when the cycle includes it. Confirm the other-row rewrite can wait.
+
+- **2026-12-08, issue 23.** The issue text says WordPress 6.8 sets `blogdescription` to `Just another WordPress site`. `populate_options()` in 6.8.0 through 6.8.3 stores an empty string (the old tagline was removed before 6.7). This installer stores the empty string. Confirm that stays.
+
+- **2026-12-08, issue 23.** `wp_install_maybe_enable_pretty_permalinks()` keeps `/%year%/%monthnum%/%day%/%postname%/` only after an HTTP probe of the new site returns `X-Pingback`. There is no front end during install, so a real `wp_install()` would fall back to an empty `permalink_structure`. The issue asks for the date-based structure, and that is what is stored. `rewrite_rules` is left empty so PHP regenerates it on the next request. Confirm both.
+
+- **2026-12-08, issue 23.** MariaDB commits `CREATE TABLE` immediately, so the schema and the inserted rows cannot share one rollback. The inserts run in one transaction. If they fail, the tables created by that call are dropped. A prefix that already has core tables but no `siteurl` is refused instead of being overwritten. Confirm that failure behaviour.
