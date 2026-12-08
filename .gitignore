@@ -8,3 +8,6 @@
 __pycache__/
 node_modules/
 admin/dist/
+admin/test-results/
+admin/playwright-report/
+admin/blob-report/
