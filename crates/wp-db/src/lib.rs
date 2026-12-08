@@ -7,6 +7,7 @@
 mod comments;
 mod config;
 mod error;
+pub mod install;
 mod posts;
 mod terms;
 mod users;
@@ -106,7 +107,6 @@ impl Db {
         Ok(options)
     }
 
-    #[cfg(test)]
     pub(crate) fn pool(&self) -> &MySqlPool {
         &self.pool
     }

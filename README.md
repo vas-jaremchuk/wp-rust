@@ -22,6 +22,34 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+## Install an empty database
+
+`wp-db` can create a WordPress 6.8 schema and the first administrator on a
+database PHP has not installed. Connection settings are the usual
+`wp-config.php` names (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`,
+`DB_CHARSET`, `WP_TABLE_PREFIX`).
+
+```bash
+DB_NAME=wordpress DB_USER=wp DB_PASSWORD=wp DB_HOST=127.0.0.1:3306 \
+  cargo run -p wp-db --bin wp-install --locked -- \
+  --url http://localhost \
+  --title 'wp-rust' \
+  --admin-user admin \
+  --admin-password password \
+  --admin-email admin@example.com
+```
+
+`--public 0` turns the site private. `--sample-content 0` skips the Hello
+world post, sample page, first comment, and draft privacy policy. The
+Uncategorized category is always created. A second run prints
+`already installed` and does not change the database.
+
+`scripts/fixtures/verify-install.sh` checks that result with PHP. It starts
+MariaDB 11.4, installs with the command above, then runs `wp core is-installed`,
+`wp user check-password`, and `wp option get db_version` from the
+`wordpress:cli-php8.3` image. Docker is required. The admin password in that
+script is `password`, the same fixture login, not a secret.
+
 ## Fixtures
 
 `fixtures/wp-6.8/` is a recording of WordPress 6.8 on MariaDB 11.4: table

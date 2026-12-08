@@ -83,6 +83,30 @@ pub async fn fixture(prefix: &str) -> Option<Db> {
     Some(Db::from_parts(pool, prefix))
 }
 
+/// Opens the test database without loading fixture tables.
+///
+/// Prints a note and returns [`None`] when `WP_TEST_DATABASE_URL` is unset.
+/// Takes the same process lock as [`fixture`], so an install test does not run
+/// while another process is reloading tables.
+pub async fn connect(prefix: &str) -> Option<Db> {
+    let url = match std::env::var("WP_TEST_DATABASE_URL") {
+        Ok(url) if !url.is_empty() => url,
+        _ => {
+            eprintln!("note: skipping database test; WP_TEST_DATABASE_URL is unset");
+            return None;
+        }
+    };
+    let prefix =
+        TablePrefix::new(prefix).unwrap_or_else(|err| panic!("invalid table prefix: {err}"));
+    let state = fixture_state(&url)
+        .await
+        .unwrap_or_else(|err| panic!("connecting to WP_TEST_DATABASE_URL failed: {err}"));
+    let pool = MySqlPool::connect_with(state.options.clone())
+        .await
+        .unwrap_or_else(|err| panic!("connecting to WP_TEST_DATABASE_URL failed: {err}"));
+    Some(Db::from_parts(pool, prefix))
+}
+
 /// Point `wp_user_roles`, `wp_capabilities`, and `wp_user_level` at `prefix`.
 ///
 /// The sample dump was recorded from a `wp_` site, so those names still say
