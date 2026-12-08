@@ -6,3 +6,5 @@
 /.worktrees
 /.factory
 __pycache__/
+node_modules/
+admin/dist/

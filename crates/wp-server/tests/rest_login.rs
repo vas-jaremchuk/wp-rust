@@ -45,6 +45,7 @@ async fn cors_echoes_only_the_configured_origin() {
     assert_eq!(index.0, StatusCode::OK);
     assert_eq!(header(&index.1, "access-control-allow-origin"), ORIGIN);
     assert_eq!(header(&index.1, "access-control-allow-credentials"), "true");
+    assert!(header(&index.1, "access-control-expose-headers").contains("X-WP-Total"));
 
     let other = call(
         &app,
