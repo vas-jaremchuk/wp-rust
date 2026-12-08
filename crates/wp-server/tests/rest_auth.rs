@@ -5,7 +5,6 @@ use axum::http::{Request, StatusCode};
 use base64::Engine as _;
 use http_body_util::BodyExt;
 use serde_json::Value;
-use std::sync::Arc;
 use tower::ServiceExt;
 use wp_core::php::{PhpKey, PhpValue, maybe_unserialize};
 use wp_server::AppState;
@@ -23,8 +22,9 @@ async fn application_passwords_and_edit_context() {
         .expect("subscriber application password");
     let site = wp_server::load_site(&db).await.expect("site options");
     let app = wp_server::app(AppState {
-        site: Arc::new(site),
+        site: wp_server::SiteHandle::new(site),
         db: Some(db.clone()),
+        ..AppState::default()
     });
 
     let unknown = call(&app, "/wp-json/wp/v2/users/me", Some(&basic("nobody", "x"))).await;

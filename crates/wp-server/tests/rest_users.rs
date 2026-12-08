@@ -4,7 +4,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use std::sync::Arc;
 use tower::ServiceExt;
 use wp_server::AppState;
 
@@ -298,8 +297,9 @@ async fn fixture_app() -> Option<axum::Router> {
     let db = wp_db::testing::fixture("wp_").await?;
     let site = wp_server::load_site(&db).await.expect("site options");
     Some(wp_server::app(AppState {
-        site: Arc::new(site),
+        site: wp_server::SiteHandle::new(site),
         db: Some(db),
+        ..AppState::default()
     }))
 }
 

@@ -53,7 +53,7 @@ pub async fn get_media(
     request: Request,
 ) -> Response {
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(&state.site.home, posts::no_route(), None);
+        return fail(&state.site.home(), posts::no_route(), None);
     }
     one(
         &state,
@@ -83,10 +83,10 @@ async fn dispatch(state: &AppState, rest: &str, query: &str, headers: &HeaderMap
         return collection(state, query, headers).await;
     }
     let Some(id) = rest.strip_prefix('/') else {
-        return fail(&state.site.home, posts::no_route(), None);
+        return fail(&state.site.home(), posts::no_route(), None);
     };
     if id.is_empty() || id.contains('/') || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(&state.site.home, posts::no_route(), None);
+        return fail(&state.site.home(), posts::no_route(), None);
     }
     one(state, id, query, headers).await
 }
@@ -112,7 +112,7 @@ pub(crate) async fn embed_media(
 }
 
 async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let principal = match posts::principal(state, headers).await {
         Ok(principal) => principal,
         Err(err) => return fail(&home, err, None),
@@ -224,7 +224,7 @@ async fn collection(state: &AppState, query: &str, headers: &HeaderMap) -> Respo
 }
 
 async fn one(state: &AppState, id: &str, query: &str, headers: &HeaderMap) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let parsed = match query::parse_item(query) {
         Ok(parsed) => parsed,
         Err(err) => return fail(&home, err, None),
@@ -334,7 +334,8 @@ async fn render_one(
         .await
         .map_err(database_error)?
         .unwrap_or_default();
-    let parent_link = parent_permalink(db, &state.site.home, &structure, post.parent).await?;
+    let site = state.site.get();
+    let parent_link = parent_permalink(db, &site.home, &structure, post.parent).await?;
     let file = files.get(&post.id).cloned().unwrap_or_default();
     let post_meta = meta.get(&post.id).cloned().unwrap_or_default();
     Ok(document(
@@ -342,8 +343,8 @@ async fn render_one(
         &file,
         &post_meta,
         &Prepared {
-            home: &state.site.home,
-            site_url: &state.site.url,
+            home: &site.home,
+            site_url: &site.url,
             upload_path: &upload_path,
             structure: &structure,
             parent_link: parent_link.as_deref(),

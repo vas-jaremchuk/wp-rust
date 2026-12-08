@@ -4,7 +4,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::Value;
-use std::sync::Arc;
 use tower::ServiceExt;
 use wp_server::AppState;
 
@@ -51,8 +50,9 @@ async fn media_and_comments_match_golden_responses() {
     };
     let site = wp_server::load_site(&db).await.expect("site options");
     let app = wp_server::app(AppState {
-        site: Arc::new(site),
+        site: wp_server::SiteHandle::new(site),
         db: Some(db),
+        ..AppState::default()
     });
 
     let requests = std::fs::read_to_string(fixture("requests.txt")).expect("requests");

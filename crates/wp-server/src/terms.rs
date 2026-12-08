@@ -136,8 +136,9 @@ pub(crate) async fn embed_for_post(
         .map_err(database_error)?;
     let parents = load_parents(db, taxonomy, &listed.terms).await?;
     let bases = link_bases(db).await?;
+    let site = state.site.get();
     let view = View {
-        home: &state.site.home,
+        home: &site.home,
         structure: &bases.structure,
         category_base: &bases.category_base,
         tag_base: &bases.tag_base,
@@ -208,7 +209,7 @@ async fn dispatch(
 
 /// Authentication runs before routing errors, as `rest_authentication_errors` does.
 async fn authenticated_no_route(state: &AppState, headers: &HeaderMap) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     if let Err(err) = posts::principal(state, headers).await {
         return fail(&home, err, None);
     }
@@ -221,7 +222,7 @@ async fn collection(
     query: &str,
     headers: &HeaderMap,
 ) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let principal = match posts::principal(state, headers).await {
         Ok(principal) => principal,
         Err(err) => return fail(&home, err, None),
@@ -344,7 +345,7 @@ async fn one(
     query: &str,
     headers: &HeaderMap,
 ) -> Response {
-    let home = state.site.home.clone();
+    let home = state.site.home();
     let principal = match posts::principal(state, headers).await {
         Ok(principal) => principal,
         Err(err) => return fail(&home, err, None),

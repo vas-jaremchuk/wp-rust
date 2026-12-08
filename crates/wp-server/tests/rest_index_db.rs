@@ -3,7 +3,6 @@
 use axum::{body::Body, http::Request};
 use http_body_util::BodyExt;
 use serde_json::Value;
-use std::sync::Arc;
 use tower::ServiceExt;
 use wp_server::AppState;
 
@@ -14,8 +13,9 @@ async fn rest_index_matches_fixture_site_fields() {
     };
     let site = wp_server::load_site(&db).await.expect("site options");
     let app = wp_server::app(AppState {
-        site: Arc::new(site),
+        site: wp_server::SiteHandle::new(site),
         db: Some(db),
+        ..AppState::default()
     });
 
     let health = app

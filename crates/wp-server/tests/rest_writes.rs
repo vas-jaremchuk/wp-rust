@@ -10,7 +10,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use std::sync::Arc;
 use tower::ServiceExt;
 use wp_core::password;
 use wp_core::php::{PhpKey, PhpValue, serialize};
@@ -40,8 +39,9 @@ async fn writes_match_wordpress_rows() {
     .await;
     let site = wp_server::load_site(&db).await.expect("site options");
     let app = wp_server::app(AppState {
-        site: Arc::new(site),
+        site: wp_server::SiteHandle::new(site),
         db: Some(db.clone()),
+        ..AppState::default()
     });
     let requests: Vec<Value> = serde_json::from_str(
         &std::fs::read_to_string(repo().join("scripts/fixtures/write-requests.json"))
@@ -252,8 +252,9 @@ async fn write_edges_match_wordpress() {
         .expect("prefix user keys");
     let site = wp_server::load_site(&db).await.expect("site options");
     let app = wp_server::app(AppState {
-        site: Arc::new(site),
+        site: wp_server::SiteHandle::new(site),
         db: Some(db.clone()),
+        ..AppState::default()
     });
     let auth = auth_header("editor");
 

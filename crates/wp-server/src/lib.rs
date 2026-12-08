@@ -3,17 +3,22 @@
 mod auth;
 mod comments;
 mod error;
+pub mod install_cli;
 mod media;
 mod posts;
 mod query;
+mod setup;
 mod terms;
 mod users;
 mod writes;
 
+pub use setup::Setup;
+
 use axum::middleware::Next;
+use axum::response::IntoResponse;
 use axum::{Json, Router, extract::Request, extract::State, middleware, routing::get};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use wp_core::{RawSiteOptions, SiteInfo};
 
 /// Namespaces WordPress 6.8 core registers on the fixture site, in that order.
@@ -27,14 +32,53 @@ const NAMESPACES: &[&str] = &[
 
 #[derive(Clone, Default)]
 pub struct AppState {
-    pub site: Arc<SiteInfo>,
+    pub site: SiteHandle,
     /// `None` when the process was started with `WP_NO_DB=1`.
     pub db: Option<wp_db::Db>,
+    pub setup: setup::Setup,
+}
+
+/// Site options that can be replaced after install without restarting.
+#[derive(Clone)]
+pub struct SiteHandle {
+    inner: Arc<RwLock<SiteInfo>>,
+}
+
+impl Default for SiteHandle {
+    fn default() -> Self {
+        Self::new(SiteInfo::default())
+    }
+}
+
+impl SiteHandle {
+    pub fn new(site: SiteInfo) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(site)),
+        }
+    }
+
+    pub fn get(&self) -> SiteInfo {
+        self.inner
+            .read()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
+    }
+
+    pub fn set(&self, site: SiteInfo) {
+        *self.inner.write().unwrap_or_else(|err| err.into_inner()) = site;
+    }
+
+    pub fn home(&self) -> String {
+        self.get().home
+    }
+
+    pub fn utc_offset_seconds(&self) -> i32 {
+        self.get().utc_offset_seconds()
+    }
 }
 
 pub fn app(state: AppState) -> Router {
-    Router::new()
-        .route("/healthz", get(|| async { "ok" }))
+    let gated = Router::new()
         .route("/wp-json", get(rest_index))
         .route("/wp-json/", get(rest_index))
         .route(
@@ -109,8 +153,36 @@ pub fn app(state: AppState) -> Router {
         .route("/wp-json/wp/v2/comments/{id}/", get(comments::get_comment))
         .route("/", get(posts::rest_route))
         .route("/index.php", get(posts::rest_route))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            reject_if_not_installed,
+        ));
+
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route(
+            "/wp-json/wp-rust/v1/setup",
+            get(setup::status).post(setup::create),
+        )
+        .route(
+            "/wp-json/wp-rust/v1/setup/",
+            get(setup::status).post(setup::create),
+        )
+        .merge(gated)
         .layer(middleware::from_fn(attach_client_ip))
         .with_state(state)
+}
+
+/// Defined routes other than `/healthz` and the setup API.
+async fn reject_if_not_installed(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> axum::response::Response {
+    match setup::gate(&state).await {
+        Ok(()) => next.run(request).await,
+        Err(err) => err.into_response(),
+    }
 }
 
 /// Makes the connection address available while the handler authenticates.
@@ -136,11 +208,24 @@ pub async fn state_from_env() -> Result<AppState, wp_db::Error> {
     }
     let config = wp_db::Config::from_env()?;
     let db = wp_db::Db::connect(&config).await?;
+    if wp_db::install::is_installed(&db).await? {
+        let site = load_site(&db).await?;
+        tracing::info!(prefix = db.prefix(), "connected to the WordPress database");
+        return Ok(AppState {
+            site: SiteHandle::new(site),
+            db: Some(db),
+            setup: setup::Setup::installed(),
+        });
+    }
+    let token = setup::choose_token(std::env::var("WP_SETUP_TOKEN").ok())?;
+    // Logged once so the operator can copy it into the setup form. Error
+    // responses and later log lines do not include it.
+    tracing::info!("WordPress is not installed. Setup token: {token}");
     tracing::info!(prefix = db.prefix(), "connected to the WordPress database");
-    let site = load_site(&db).await?;
     Ok(AppState {
-        site: Arc::new(site),
+        site: SiteHandle::default(),
         db: Some(db),
+        setup: setup::Setup::required(token),
     })
 }
 
@@ -168,7 +253,7 @@ async fn raw_option(db: &wp_db::Db, name: &str) -> Result<String, wp_db::Error> 
 
 /// `GET /wp-json`: the REST API discovery document (`WP_REST_Server::get_index`).
 async fn rest_index(State(state): State<AppState>) -> Json<Value> {
-    let site = &state.site;
+    let site = state.site.get();
     Json(json!({
         "name": site.name,
         "description": site.description,
