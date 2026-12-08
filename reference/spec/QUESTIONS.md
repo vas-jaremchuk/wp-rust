@@ -143,3 +143,17 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-08, issue 26.** The data provider sends `context=edit` for posts, pages, and `users/me`. The Users screen also sends `context=edit` (needs `list_users`). Delete trashes unless `meta.force` is true, which sends `force=true` and uses the `previous` object as the record. Dashboard counts are published posts, published pages, and draft posts. A 401 clears the session; a 403 does not. Basic auth uses the submitted username or email plus the application password. Confirm these choices.
 
 - **2026-12-08, issue 26.** `npm run dev` calls `http://127.0.0.1:8080` unless `VITE_API_URL` is set. The browser origin has to be exactly `WP_ADMIN_ORIGIN` (Vite's default is `http://localhost:5173`). CORS exposes `X-WP-Total`, `X-WP-TotalPages`, `Link`, and `Allow`. Confirm that dev setup.
+
+- **2026-12-08, issue 27.** The setup password hint is a local check (length and character classes: Empty, Weak, Medium, Strong), not WordPress's zxcvbn meter. A weak password can still be submitted. The server only rejects an empty password. Confirm that hint.
+
+- **2026-12-08, issue 27.** Search-engine visibility is WordPress's "Discourage search engines from indexing this site" checkbox. Checked sends `public: false`. Unchecked sends `public: true`. "Add sample content" defaults off, matching `POST /wp-json/wp-rust/v1/setup`. Confirm both.
+
+- **2026-12-08, issue 27.** The site URL field starts as `window.location.origin`. The success **Log in** control goes to `/wp-admin/login` on this server. The API `login_url` (`{siteurl}/wp-login.php`) is not used, because this server does not serve `wp-login.php`. Confirm that target.
+
+- **2026-12-08, issue 27.** While the wizard is open, the administrator password and the setup token live in React state. They are not written to `localStorage`, `sessionStorage`, or a cookie. The password field uses `autocomplete="off"`. After a successful install both values are cleared before the success screen. Confirm that matches "password is never stored in the browser".
+
+- **2026-12-08, issue 27.** When `GET /wp-json/wp-rust/v1/setup` says the site is installed, a visit to `/wp-admin/setup` is rewritten to `/wp-admin/login` before the admin app mounts. When it says not installed, every other `/wp-admin/` path is rewritten to `/wp-admin/setup`. Client checks for the URL, username, email, and empty password match the installer messages so the wizard can show them before POST. Confirm that routing and the client checks.
+
+- **2026-12-08, issue 27.** The admin uses browser history with basename `/wp-admin`, so `/wp-admin/login`, `/wp-admin/setup`, and other admin paths are real URLs. React-admin's default hash history ignores the path and, with that basename, answers 404 for `/wp-admin/`. Confirm browser history.
+
+- **2026-12-08, issue 27.** The setup token is trimmed before POST. Copying it from the log often includes a trailing newline, and the server compares the token exactly. A `WP_SETUP_TOKEN` that intentionally starts or ends with whitespace would not match. Confirm trimming.
