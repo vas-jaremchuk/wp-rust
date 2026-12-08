@@ -119,3 +119,19 @@ Add a question with the issue number and date. The maintainer answers here or on
 - **2026-12-08, issue 24.** Omitting `--admin-password` reads one line from stdin and the terminal echoes it. A hidden prompt would need another crate. Confirm echo is acceptable until then.
 
 - **2026-12-08, issue 24.** Paths this server does not define stay 404 while the database is not installed. Defined routes other than `/healthz` and `/wp-json/wp-rust/v1/setup` return 503 `wp_rust_not_installed`. Confirm unknown paths should not become 503.
+
+- **2026-12-08, issue 25.** Password-login errors use the `wp_authenticate_*` strings and HTTP 401. `invalid_username` and `incorrect_password` include `<strong>Error:</strong>` and the lost-password link. `invalid_email` is `Unknown email address. Check again or try your username.` with no prefix (the `<strong>Error:</strong>` variant belongs to application-password auth). Empty username or password, including the PHP `empty()` string `"0"`, is 400 `empty_username` / `empty_password`. A body with both fields empty returns only `empty_username`. Confirm those strings and statuses.
+
+- **2026-12-08, issue 25.** `wp_authenticate` runs non-strict `sanitize_user` before the lookup. Login strips tags, `%XX` octets, and HTML entities, then trims and collapses whitespace. `remove_accents` is not applied. Confirm accents can wait.
+
+- **2026-12-08, issue 25.** A successful password check does not call `wp_set_password` when `wp_password_needs_rehash` is true, and it does not clear `user_activation_key`. Confirm that upgrade can wait.
+
+- **2026-12-08, issue 25.** When the string matches a `user_login` and the password is wrong, login returns `incorrect_password` for that username and does not run `wp_authenticate_email_password`. WordPress's `authenticate` filter still runs the email handler, which can replace that error or sign in a different user whose email is the same string. Confirm login-wins stays.
+
+- **2026-12-08, issue 25.** A user who passes the password check but lacks `read` gets 403 `wp_rust_cannot_read` and no application password. Confirm that code.
+
+- **2026-12-08, issue 25.** The application password is named `wp-rust admin YYYY-MM-DD` in UTC. WordPress rejects a second password with the same name. A second login on the same UTC date stores another row with that name. The plain password is the 24-character value from `wp_generate_password(24, false)`, without `chunk_password` spaces. `POST` login returns 200. Confirm all three.
+
+- **2026-12-08, issue 25.** The failure counters live in process memory. Ten failures in 15 minutes for one TCP peer, or for one submitted username, return 429 `wp_rust_too_many_attempts`. The peer is `ConnectInfo`, not `X-Forwarded-For`. A missing peer shares the key `unknown`. Confirm that.
+
+- **2026-12-08, issue 25.** `POST /wp-json/wp-rust/v1/logout` returns `{deleted: true}`. An anonymous call is 401 `rest_not_logged_in`. Confirm that body.

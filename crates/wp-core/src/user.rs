@@ -244,18 +244,155 @@ pub fn sanitize_user(raw: &str) -> String {
     collapsed
 }
 
+/// `sanitize_user` with `$strict = false`, as `wp_authenticate` applies it.
+///
+/// Strips tags, `%XX` octets, and HTML entities, then trims and collapses
+/// whitespace. `remove_accents` is not applied.
+#[must_use]
+pub fn sanitize_user_for_login(raw: &str) -> String {
+    let stripped = strip_all_tags(raw);
+    let without_octets = remove_percent_octets(&stripped);
+    let without_entities = remove_html_entities(&without_octets);
+    collapse_whitespace(php_trim(&without_entities))
+}
+
 /// `validate_username`: strict [`sanitize_user`] leaves the name unchanged, and
 /// PHP `empty()` is false for the result. `"0"` is empty in PHP, so it is
 /// rejected. The installer form uses this before it creates the account.
 #[must_use]
 pub fn validate_username(username: &str) -> bool {
     let sanitized = sanitize_user(username);
-    !php_empty(&sanitized) && sanitized == username
+    !php_empty_str(&sanitized) && sanitized == username
 }
 
 /// PHP `empty()` for a string. Only `""` and `"0"` are empty.
-fn php_empty(value: &str) -> bool {
+#[must_use]
+pub fn php_empty_str(value: &str) -> bool {
     value.is_empty() || value == "0"
+}
+
+/// `wp_strip_all_tags` without the break-collapsing flag.
+///
+/// Script and style elements lose their contents. Every other `<...>` is
+/// removed. An unclosed `<` drops the rest of the string, which is what
+/// PHP `strip_tags` does at end of input.
+fn strip_all_tags(value: &str) -> String {
+    let without_script = strip_tag_blocks(value, "script");
+    let without_style = strip_tag_blocks(&without_script, "style");
+    let mut out = String::with_capacity(without_style.len());
+    let mut rest = without_style.as_str();
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('>') else {
+            // Unclosed tag: PHP `strip_tags` drops from `<` through end of input.
+            rest = "";
+            break;
+        };
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    php_trim(&out).to_string()
+}
+
+/// `<(script|style)[^>]*>...</\1>` case-insensitively. A missing closer stays.
+fn strip_tag_blocks(value: &str, tag: &str) -> String {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(start) = lower.find(&open) else {
+            out.push_str(rest);
+            break;
+        };
+        let after_name = start + open.len();
+        let Some(gt) = lower[after_name..].find('>') else {
+            out.push_str(rest);
+            break;
+        };
+        let content_at = after_name + gt + 1;
+        let Some(close_at) = lower[content_at..].find(&close) else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..start]);
+        rest = &rest[content_at + close_at + close.len()..];
+    }
+    out
+}
+
+/// `preg_replace('|%([a-fA-F0-9][a-fA-F0-9])|', '', ...)`. The octet is deleted,
+/// not decoded.
+fn remove_percent_octets(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '%' {
+            let mut ahead = chars.clone();
+            let first = ahead.next();
+            let second = ahead.next();
+            if matches!(
+                (first, second),
+                (Some(left), Some(right))
+                    if left.is_ascii_hexdigit() && right.is_ascii_hexdigit()
+            ) {
+                chars.next();
+                chars.next();
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// `preg_replace('/&.+?;/', '', ...)`. The match is the shortest run up to `;`.
+fn remove_html_entities(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        if let Some(end) = after.find(';')
+            && end > 0
+        {
+            rest = &after[end + 1..];
+            continue;
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `preg_replace('|\s+|', ' ', ...)` after trim. Leading and trailing `\s` become
+/// one space. Form feed is `\s` and is not part of PHP `trim`.
+fn collapse_whitespace(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut pending = false;
+    for ch in value.chars() {
+        if is_php_whitespace(ch) {
+            pending = true;
+            continue;
+        }
+        if pending {
+            out.push(' ');
+            pending = false;
+        }
+        out.push(ch);
+    }
+    if pending {
+        out.push(' ');
+    }
+    out
+}
+
+/// PHP `\s` without the `u` modifier: space, form feed, newline, CR, tab, VT.
+fn is_php_whitespace(ch: char) -> bool {
+    matches!(ch, ' ' | '\u{000c}' | '\n' | '\r' | '\t' | '\u{000b}')
 }
 
 /// PHP `trim`: space, tab, LF, VT, CR, and NUL.
@@ -380,6 +517,27 @@ mod tests {
         assert!(!validate_username("0"));
         assert!(validate_username("00"));
         assert!(!validate_username("!!!"));
+    }
+
+    #[test]
+    fn login_sanitize_follows_non_strict_sanitize_user() {
+        assert_eq!(sanitize_user_for_login("  admin  "), "admin");
+        assert_eq!(sanitize_user_for_login("<em>admin</em>"), "admin");
+        assert_eq!(
+            sanitize_user_for_login(" <script>nope</script>admin "),
+            "admin"
+        );
+        assert_eq!(sanitize_user_for_login("ad%20min"), "admin");
+        assert_eq!(sanitize_user_for_login("a&amp;b"), "ab");
+        assert_eq!(sanitize_user_for_login("a&amp;b&lt;"), "ab");
+        assert_eq!(sanitize_user_for_login("admin@wp.test"), "admin@wp.test");
+        assert_eq!(sanitize_user_for_login("ad  min"), "ad min");
+        assert_eq!(sanitize_user_for_login("abc<def"), "abc");
+        assert_eq!(sanitize_user_for_login("0"), "0");
+        assert!(php_empty_str(""));
+        assert!(php_empty_str("0"));
+        assert!(!php_empty_str("00"));
+        assert!(!php_empty_str("admin"));
     }
 
     #[test]
