@@ -355,6 +355,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-review", action="store_true")
     ap.add_argument("--no-merge", action="store_true")
+    ap.add_argument("--label", default=LABEL, help=f"issue label to work on (default {LABEL})")
     ap.add_argument("--resume", action="store_true",
                     help="continue on the current branch with the work already in the tree")
     ap.add_argument("--continue", dest="cont", action="store_true",
@@ -363,7 +364,7 @@ def main():
     load_env()
     if not os.environ.get("CURSOR_API_KEY"):
         raise SystemExit("CURSOR_API_KEY is not set (.env or environment).")
-    issues = gh_json("issue", "list", "--label", LABEL, "--state", "open", "--limit", "100",
+    issues = gh_json("issue", "list", "--label", args.label, "--state", "open", "--limit", "100",
                      "--json", "number,title,body")
     issues.sort(key=lambda i: i["number"])
     if args.issue:
