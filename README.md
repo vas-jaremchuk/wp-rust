@@ -208,3 +208,9 @@ the fixture, not secrets. The same details are in `NORMALISE.md`.
 | `reference/spec/` | What "compatible" means; the contract every issue is measured against |
 | `fixtures/` | Golden data recorded from a real WordPress (schema, sample content, REST responses) |
 | `.archon/` | Factory configuration |
+
+## License
+
+wp-rust is free software, licensed under the GNU General Public License,
+version 2 or (at your option) any later version (`GPL-2.0-or-later`), the
+same license as WordPress. See [LICENSE](LICENSE).
