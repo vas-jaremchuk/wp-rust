@@ -6,28 +6,12 @@ body {
     "Helvetica Neue", sans-serif;
 }
 
-.wp-shell .MuiAppBar-root,
-.wp-shell .MuiDrawer-paper {
+.wp-shell .MuiAppBar-root {
   background-color: #1d2327;
   color: #f0f0f1;
 }
 
-.wp-shell .MuiDrawer-paper {
-  border-right: 0;
-}
-
-.wp-shell .MuiDrawer-paper a,
-.wp-shell .MuiDrawer-paper .MuiMenuItem-root,
-.wp-shell .RaMenuItemLink-root {
-  color: #f0f0f1;
-}
-
-.wp-shell .RaMenuItemLink-active,
-.wp-shell .MuiDrawer-paper .Mui-selected {
-  background-color: #2271b1;
-  color: #fff;
-  box-shadow: inset 4px 0 0 #72aee6;
-}
+/* Sidebar colours live in layout.tsx (light, Gin-style menu). */
 
 .wp-shell .MuiButton-containedPrimary {
   background-color: #2271b1;
